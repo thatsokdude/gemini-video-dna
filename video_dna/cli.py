@@ -14,7 +14,8 @@ from . import __version__
 from .compare import compare_style_fidelity
 from .doctor import run_doctor, verify_vault
 from .gemini4_client import Gemini4Client
-from .pipeline import analyze_video, direct_new_video
+from .personalize import StyleOverrides
+from .pipeline import analyze_video, direct_new_video, personalize_vault
 from .vault import install_vault_skill
 
 
@@ -22,7 +23,89 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def _overrides_from_args(args: argparse.Namespace) -> StyleOverrides | None:
+    """Merge optional --overrides YAML/JSON file with inline CLI personalization flags."""
+    base: dict[str, Any] = {}
+    if getattr(args, "overrides", None):
+        base = StyleOverrides.from_file(args.overrides).to_dict()
+
+    inline_map = {
+        "custom_codename": getattr(args, "custom_codename", None),
+        "brand_name": getattr(args, "brand", None),
+        "creator_persona": getattr(args, "persona", None),
+        "accent_color_hex": getattr(args, "accent_color", None),
+        "lighting_notes": getattr(args, "lighting_note", None),
+        "camera_rig_feel": getattr(args, "camera_rig", None),
+        "caption_primary_hex": getattr(args, "caption_color", None),
+        "caption_highlight_hex": getattr(args, "caption_highlight", None),
+        "caption_font_archetype": getattr(args, "caption_font", None),
+        "grade_archetype": getattr(args, "grade_archetype", None),
+    }
+    for k, v in inline_map.items():
+        if v:
+            base[k] = v
+
+    if getattr(args, "kelvin_shift", 0):
+        base["kelvin_shift"] = int(args.kelvin_shift)
+    if getattr(args, "target_kelvin", None) is not None:
+        base["target_kelvin"] = int(args.target_kelvin)
+    if getattr(args, "sat_scale", None) is not None:
+        base["saturation_scale"] = float(args.sat_scale)
+    if getattr(args, "contrast_scale", None) is not None:
+        base["contrast_scale"] = float(args.contrast_scale)
+    if getattr(args, "pace_scale", None) is not None:
+        base["pacing_scale"] = float(args.pace_scale)
+    if getattr(args, "grain_scale", None) is not None:
+        base["grain_scale"] = float(args.grain_scale)
+    if getattr(args, "vignette_scale", None) is not None:
+        base["vignette_scale"] = float(args.vignette_scale)
+
+    for arg_name, field_name in (
+        ("trait", "characteristic_traits"),
+        ("do_rule", "extra_do_rules"),
+        ("never_rule", "extra_never_rules"),
+        ("brand_color", "brand_palette_hex"),
+    ):
+        vals = getattr(args, arg_name, None) or []
+        if vals:
+            existing = list(base.get(field_name) or [])
+            base[field_name] = existing + list(vals)
+
+    ov = StyleOverrides.from_dict(base)
+    return None if ov.is_empty() else ov
+
+
+def _add_personalization_flags(parser: argparse.ArgumentParser) -> None:
+    g = parser.add_argument_group("Personalization (optional layer on top of exact base style)")
+    g.add_argument("-i", "--interactive", action="store_true", help="Ask interactively before creating Style Vault & Skill if you want to customize color/traits")
+    g.add_argument("--exact", action="store_true", help="Lock 100%% exact reverse-engineered style with zero custom overrides")
+    g.add_argument("--overrides", help="Path to YAML or JSON StyleOverrides file")
+    g.add_argument("--brand", help="Your creator/brand name to attach to the style")
+    g.add_argument("--custom-codename", help="Override style codename")
+    g.add_argument("--persona", help="Your personal creator persona / tone")
+    g.add_argument("--accent-color", help="Signature accent & caption highlight hex color (e.g. #00F5D4)")
+    g.add_argument("--brand-color", action="append", default=[], help="Additional brand palette hex color (repeatable)")
+    g.add_argument("--kelvin-shift", type=int, default=0, help="Warmth shift in Kelvin baked into .cube LUT (e.g. +400 warmer, -400 cooler)")
+    g.add_argument("--target-kelvin", type=int, help="Explicit Kelvin target baked into .cube LUT (2500-10000)")
+    g.add_argument("--sat-scale", type=float, help="Saturation multiplier baked into .cube LUT (e.g. 1.15)")
+    g.add_argument("--contrast-scale", type=float, help="Contrast multiplier baked into .cube LUT (e.g. 1.10)")
+    g.add_argument("--grain-scale", type=float, help="Film grain multiplier (e.g. 0.0 to remove, 1.5 more filmic)")
+    g.add_argument("--vignette-scale", type=float, help="Vignette multiplier (e.g. 0.0 to remove, 1.3 stronger)")
+    g.add_argument("--grade-archetype", help="Override grade archetype label")
+    g.add_argument("--pace-scale", type=float, help="Editing pace multiplier (<1.0 faster cuts, >1.0 slower)")
+    g.add_argument("--lighting-note", help="Custom personal lighting touch (e.g. subtle cyan rim light)")
+    g.add_argument("--camera-rig", help="Override camera rig feel (e.g. gimbal_or_slider_smooth)")
+    g.add_argument("--caption-color", help="Caption primary text hex color (e.g. #FFFFFF)")
+    g.add_argument("--caption-highlight", help="Caption keyword highlight hex color (e.g. #FACC15)")
+    g.add_argument("--caption-font", help="Caption font archetype (bold_geometric_sans, editorial_serif, monospace_tech, etc.)")
+    g.add_argument("--trait", action="append", default=[], help="Personal characteristic trademark/prop/motif (repeatable)")
+    g.add_argument("--do-rule", action="append", default=[], help="Extra ALWAYS-DO creative rule (repeatable)")
+    g.add_argument("--never-rule", action="append", default=[], help="Extra NEVER-DO constraint (repeatable)")
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
+    overrides = None if args.exact else _overrides_from_args(args)
+    interactive = bool(args.interactive) and not bool(args.exact) and overrides is None
     result = analyze_video(
         args.video,
         output_dir=args.output,
@@ -33,18 +116,48 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         max_gemini_shots=args.max_shots,
         install_skill=args.install_skill,
         global_skill=args.global_skill,
+        overrides=overrides,
+        interactive=interactive,
     )
     if args.json:
         _print_json(result)
     else:
+        pers = result.get("personalization") or {}
+        mode_lbl = "PERSONALIZED (base + signature)" if pers.get("personalized") else "EXACT reference fidelity"
         print(f"[OK] Style Vault created: {result['vault_dir']}")
         print(f"     Codename:   {result['codename']} ({result['style_slug']})")
+        print(f"     Style Mode: {mode_lbl}")
         print(f"     Shots:      {result['shot_count']}  |  Vault files: {result['file_count']}")
         print(f"     Engine:     {result['gemini4_info']['mode']} (tier={result['gemini4_info']['tier']})")
         if result["installed_skill_path"]:
             print(f"     Skill:      {result['installed_skill_path']}")
         print(f"     Report:     {Path(result['vault_dir']) / 'report.html'}")
         print(f"     Next step:  video-dna verify \"{result['vault_dir']}\"")
+    return 0
+
+
+def _cmd_personalize(args: argparse.Namespace) -> int:
+    overrides = None if (args.reset_to_exact or args.exact) else _overrides_from_args(args)
+    interactive = bool(args.interactive) and not bool(args.reset_to_exact) and not bool(args.exact) and overrides is None
+    result = personalize_vault(
+        args.vault,
+        overrides=overrides,
+        interactive=interactive,
+        reset_to_exact=bool(args.reset_to_exact or args.exact),
+        reinstall_skill=bool(args.reinstall_skill),
+        global_skill=bool(args.global_skill),
+    )
+    if args.json:
+        _print_json(result)
+    else:
+        pers = result.get("personalization") or {}
+        mode_lbl = "PERSONALIZED (base + signature)" if pers.get("personalized") else "EXACT reference fidelity"
+        print(f"[OK] Style Vault updated: {result['vault_dir']}")
+        print(f"     Codename:   {result['codename']}  |  Mode: {mode_lbl}")
+        for ch in pers.get("applied_changes") or []:
+            print(f"     * {ch}")
+        if result.get("installed_skill_path"):
+            print(f"     Skill:      {result['installed_skill_path']}")
     return 0
 
 
@@ -211,6 +324,7 @@ def _cmd_list_styles(args: argparse.Namespace) -> int:
                 {
                     "style_slug": data.get("style_slug"),
                     "codename": data.get("codename"),
+                    "personalized": data.get("personalized", False),
                     "path": str(mf.parent),
                     "files": data.get("file_count"),
                     "mode": (data.get("gemini4_info") or {}).get("mode"),
@@ -222,7 +336,8 @@ def _cmd_list_styles(args: argparse.Namespace) -> int:
         print(f"No Style Vaults found under {root}")
     else:
         for v in vaults:
-            print(f"- {v['style_slug']:24s} | {v['codename']} ({v['mode']}, {v['files']} files) -> {v['path']}")
+            tag = "custom" if v.get("personalized") else "exact"
+            print(f"- {v['style_slug']:24s} | {v['codename']} [{tag}] ({v['mode']}, {v['files']} files) -> {v['path']}")
     return 0
 
 
@@ -245,7 +360,17 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--install-skill", action="store_true", help="Auto-install generated Style Vault SKILL.md into Antigravity")
     pa.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills")
     pa.add_argument("--json", action="store_true", help="Print structured JSON output")
+    _add_personalization_flags(pa)
     pa.set_defaults(func=_cmd_analyze)
+
+    pp = sub.add_parser("personalize", help="Layer personal color/characteristic tweaks onto an existing Style Vault (or reset to exact)")
+    pp.add_argument("vault", help="Path to existing Style Vault directory")
+    pp.add_argument("--reset-to-exact", action="store_true", help="Restore 100%% exact unmodified reverse-engineered style from base snapshot")
+    pp.add_argument("--reinstall-skill", action="store_true", help="Re-install updated SKILL.md into Antigravity")
+    pp.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills")
+    pp.add_argument("--json", action="store_true")
+    _add_personalization_flags(pp)
+    pp.set_defaults(func=_cmd_personalize)
 
     pd = sub.add_parser("direct", help="Direct a brand-new video on a new topic using a Style Vault")
     pd.add_argument("vault", help="Path to Style Vault directory")

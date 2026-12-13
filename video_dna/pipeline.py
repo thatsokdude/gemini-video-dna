@@ -13,6 +13,7 @@ from .gemini4_client import Gemini4Client, MediaAttachment, is_configured
 from .lighting import analyze_lighting_rig
 from .models import GEMINI_OMNI_MODEL, get_tier_routing
 from .motion_physics import analyze_shot_motion, summarize_video_motion
+from .personalize import StyleOverrides, apply_personalization, prompt_interactive_personalization
 from .probe import extract_clip, extract_motion_strip, probe_video
 from .prompts import (
     GLOBAL_DIRECTOR_PROMPT,
@@ -114,6 +115,8 @@ def analyze_video(
     max_gemini_shots: int = 12,
     install_skill: bool = False,
     global_skill: bool = False,
+    overrides: StyleOverrides | None = None,
+    interactive: bool = False,
 ) -> dict[str, Any]:
     """Run the complete reverse-engineering pipeline and produce a self-contained Style Vault."""
     vpath = Path(video_path).expanduser().resolve()
@@ -341,19 +344,47 @@ def analyze_video(
             audio_dna=audio_dna,
         )
 
-    # 7. Build complete self-contained Style Vault
-    manifest = build_style_vault(
-        vault_dir=vault_dir,
-        style_slug=slug,
-        meta=meta,
+    # 7. Snapshot untouched exact base DNA, then optionally personalize before building Vault & Skill
+    base_snapshot = {
+        "color_dna": color_dna,
+        "lighting_dna": lighting_dna,
+        "motion_summary": motion_summary,
+        "rhythm_metrics": rhythm_metrics,
+        "director_dna": director_dna,
+    }
+    chosen_overrides = overrides
+    if interactive and chosen_overrides is None:
+        chosen_overrides = prompt_interactive_personalization(
+            color_dna=color_dna,
+            lighting_dna=lighting_dna,
+            motion_summary=motion_summary,
+            rhythm_metrics=rhythm_metrics,
+        )
+
+    final_color, final_lighting, final_motion, final_rhythm, final_director, pers_record = apply_personalization(
         color_dna=color_dna,
         lighting_dna=lighting_dna,
         motion_summary=motion_summary,
         rhythm_metrics=rhythm_metrics,
-        audio_dna=audio_dna,
         director_dna=director_dna,
+        overrides=chosen_overrides,
+    )
+
+    # 8. Build complete self-contained Style Vault
+    manifest = build_style_vault(
+        vault_dir=vault_dir,
+        style_slug=slug,
+        meta=meta,
+        color_dna=final_color,
+        lighting_dna=final_lighting,
+        motion_summary=final_motion,
+        rhythm_metrics=final_rhythm,
+        audio_dna=audio_dna,
+        director_dna=final_director,
         shots=shot_dicts,
         gemini4_info=gemini4_info,
+        personalization=pers_record,
+        base_dna_snapshot=base_snapshot,
     )
 
     installed_skill_path = ""
@@ -367,6 +398,92 @@ def analyze_video(
         "shot_count": len(shot_dicts),
         "file_count": manifest["file_count"],
         "gemini4_info": gemini4_info,
+        "personalization": pers_record,
+        "installed_skill_path": installed_skill_path,
+    }
+
+
+def personalize_vault(
+    vault_dir: str | Path,
+    *,
+    overrides: StyleOverrides | None = None,
+    interactive: bool = False,
+    reset_to_exact: bool = False,
+    reinstall_skill: bool = False,
+    global_skill: bool = False,
+) -> dict[str, Any]:
+    """Apply personal color/trait overrides (or reset to 100% exact base DNA) on an existing Style Vault."""
+    vault = Path(vault_dir).expanduser().resolve()
+    manifest_p = vault / "manifest.json"
+    if not manifest_p.is_file():
+        raise FileNotFoundError(f"Not a valid Style Vault (missing manifest.json): {vault}")
+
+    old_manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+    slug = old_manifest.get("style_slug", vault.name)
+    forensics = json.loads((vault / "dna" / "production_forensics.json").read_text(encoding="utf-8"))
+    meta = forensics.get("media_metadata") or {}
+    gemini4_info = forensics.get("gemini4_run") or old_manifest.get("gemini4_info") or {"mode": "offline", "tier": "offline"}
+    audio_dna = json.loads((vault / "dna" / "audio_dna.json").read_text(encoding="utf-8"))
+    shots_data = json.loads((vault / "dna" / "shots.json").read_text(encoding="utf-8"))
+    shots = shots_data.get("shots") or []
+
+    snap_p = vault / "dna" / "base_dna_snapshot.json"
+    if snap_p.is_file():
+        base_snapshot = json.loads(snap_p.read_text(encoding="utf-8"))
+    else:
+        lc = json.loads((vault / "dna" / "lighting_camera.json").read_text(encoding="utf-8"))
+        base_snapshot = {
+            "color_dna": json.loads((vault / "dna" / "color_grade.json").read_text(encoding="utf-8")),
+            "lighting_dna": lc.get("lighting") or {},
+            "motion_summary": lc.get("motion") or {},
+            "rhythm_metrics": json.loads((vault / "dna" / "editing_rhythm.json").read_text(encoding="utf-8")),
+            "director_dna": json.loads((vault / "dna" / "director_dna.json").read_text(encoding="utf-8")),
+        }
+
+    chosen_overrides = None if reset_to_exact else overrides
+    if interactive and not reset_to_exact and chosen_overrides is None:
+        chosen_overrides = prompt_interactive_personalization(
+            color_dna=base_snapshot["color_dna"],
+            lighting_dna=base_snapshot["lighting_dna"],
+            motion_summary=base_snapshot["motion_summary"],
+            rhythm_metrics=base_snapshot["rhythm_metrics"],
+        )
+
+    final_color, final_lighting, final_motion, final_rhythm, final_director, pers_record = apply_personalization(
+        color_dna=base_snapshot["color_dna"],
+        lighting_dna=base_snapshot["lighting_dna"],
+        motion_summary=base_snapshot["motion_summary"],
+        rhythm_metrics=base_snapshot["rhythm_metrics"],
+        director_dna=base_snapshot["director_dna"],
+        overrides=chosen_overrides,
+    )
+
+    manifest = build_style_vault(
+        vault_dir=vault,
+        style_slug=slug,
+        meta=meta,
+        color_dna=final_color,
+        lighting_dna=final_lighting,
+        motion_summary=final_motion,
+        rhythm_metrics=final_rhythm,
+        audio_dna=audio_dna,
+        director_dna=final_director,
+        shots=shots,
+        gemini4_info=gemini4_info,
+        personalization=pers_record,
+        base_dna_snapshot=base_snapshot,
+    )
+
+    installed_skill_path = ""
+    if reinstall_skill:
+        installed_skill_path = str(install_vault_skill(vault, global_install=global_skill))
+
+    return {
+        "vault_dir": str(vault),
+        "style_slug": slug,
+        "codename": manifest["codename"],
+        "file_count": manifest["file_count"],
+        "personalization": pers_record,
         "installed_skill_path": installed_skill_path,
     }
 
@@ -392,6 +509,8 @@ def direct_new_video(
     slug = manifest.get("style_slug", vault.name)
     director_dna = json.loads((vault / "dna" / "director_dna.json").read_text(encoding="utf-8"))
     color_dna = json.loads((vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
+    pers_p = vault / "dna" / "personalization.json"
+    personalization = json.loads(pers_p.read_text(encoding="utf-8")) if pers_p.is_file() else {"personalized": False}
     lighting_cam = json.loads((vault / "dna" / "lighting_camera.json").read_text(encoding="utf-8"))
     rhythm = json.loads((vault / "dna" / "editing_rhythm.json").read_text(encoding="utf-8"))
     audio_dna = json.loads((vault / "dna" / "audio_dna.json").read_text(encoding="utf-8"))
@@ -406,6 +525,7 @@ def direct_new_video(
     vault_bundle = {
         "style_slug": slug,
         "codename": manifest.get("codename"),
+        "personalization": personalization,
         "director_dna": director_dna,
         "color_grade": color_dna,
         "lighting_camera": lighting_cam,

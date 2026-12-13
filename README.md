@@ -28,6 +28,7 @@ Most video analyzers stop at a text summary or a literal shot-for-shot swap of t
 | **Camera Physics & Handheld Jitter FFT** | Dense optical-flow pan/tilt/dolly/roll/parallax decomposition + **FFT micro-jitter spectrum** (Hz & RMS) distinguishing locked tripods, silk gimbals, subtle handheld breathe, and energetic vlog shake, plus speed-ramp detection. |
 | **Editing Rhythm & Audio DNA** | Shot-length distributions (hook vs. body vs. outro), transition taxonomy, EBU R128 integrated LUFS / LRA / True Peak, BPM & beat grid, **millisecond cut-to-beat sync histogram**, spectral tilt, SFX transients, and **`audio_profile.png`** timeline plot. |
 | **Self-Contained Style Vault + Auto-Generated Skill** | Saves **everything** an AI agent needs into `styles/<slug>/` AND auto-generates a ready-to-install **per-style Antigravity Skill** (`SKILL.md` → `.agents/skills/style-<slug>/SKILL.md`) so future sessions automatically direct new videos in that exact creator's style. |
+| **Pre-Build Personalization Gate** | Before building the Style Vault & Skill, asks if you want to layer your own **personal characteristic signature** (warmer/cooler color shift baked into the `.cube` LUT, brand accent & caption colors, signature wardrobe/props/motifs, pacing/lighting tweaks, custom Do/Never rules) onto the base style — or answer **No** (`--exact`) to preserve 100% exact reference fidelity. Untouched base DNA is always kept in `dna/base_dna_snapshot.json` so you can remix or `--reset-to-exact` anytime. |
 | **10-Point Verifier & Style Fidelity Scorer** | Built-in `video-dna doctor`, `video-dna verify <vault>` (SHA-256 manifest, `.cube` LUT validation, `bash -n`, frontmatter/JSON checks), and **`video-dna compare`** scoring newly created videos **0–100** against the original Style Vault. |
 
 ---
@@ -71,7 +72,28 @@ video-dna doctor --live
 ### Step 1 — Reverse-Engineer Any Video into a Style Vault + Dedicated Skill
 
 ```bash
-video-dna analyze reference.mp4 --name cinema-noir --tier balanced --install-skill
+# Interactive mode: previews base DNA & asks if you want to personalize before building Vault & Skill
+video-dna analyze reference.mp4 --name cinema-noir --tier balanced --interactive --install-skill
+
+# Exact mode (user answered "No" to changes — 100% exact reverse-engineered fidelity):
+video-dna analyze reference.mp4 --name cinema-noir --tier balanced --exact --install-skill
+
+# Personalized mode (base reverse-engineered style + your personal characteristic signature):
+video-dna analyze reference.mp4 --name my-cinema-noir --tier balanced \
+  --brand "MyStudio" \
+  --accent-color "#00F5D4" \
+  --kelvin-shift 350 \
+  --trait "signature matte-black glasses" \
+  --trait "warm practical desk lamp in background left" \
+  --do-rule "Always punch in 8% on key thesis sentence" \
+  --install-skill
+```
+
+You can also personalize or reset any existing Style Vault later without re-running Gemini 4:
+
+```bash
+video-dna personalize styles/cinema-noir --accent-color "#FF5500" --trait "neon desk sign" --reinstall-skill
+video-dna personalize styles/cinema-noir --reset-to-exact --reinstall-skill
 ```
 
 Tier presets:
@@ -122,6 +144,8 @@ styles/<slug>/
 ├── manifest.json                   # Schema metadata + SHA-256 checksums for every file
 ├── dna/
 │   ├── director_dna.json           # Master Style Bible, hook mechanics, narrative arc, Do/Never rules
+│   ├── personalization.json        # Personal characteristic overrides & deltas (or exact fidelity record)
+│   ├── base_dna_snapshot.json      # Untouched exact reverse-engineered baseline (for remix/reset)
 │   ├── color_grade.json            # 3-way wheels, LAB palette, tone curve, grain/halation/vignette
 │   ├── grade.cube                  # Standards-compliant 33x33x33 3D LUT (FFmpeg / Resolve / Premiere)
 │   ├── lighting_camera.json        # 3D lighting rig + optical flow + handheld jitter FFT
@@ -151,7 +175,8 @@ styles/<slug>/
 
 | Command | Description |
 |---|---|
-| `video-dna analyze <video>` | Reverse-engineer a video into a complete Style Vault + auto-generated Skill |
+| `video-dna analyze <video>` | Reverse-engineer a video into a complete Style Vault + auto-generated Skill (`--interactive`, `--exact`, or `--overrides`/flags) |
+| `video-dna personalize <vault>` | Layer personal color/characteristic tweaks onto an existing Style Vault (or `--reset-to-exact`) |
 | `video-dna direct <vault> --topic "..."` | Direct a brand-new video on a new topic using the entire Style Vault |
 | `video-dna generate <plan.json>` | Dry-run (`--dry-run`) or execute (`--execute --grade`) Gemini Omni 1.2 Flash batches |
 | `video-dna compare <ref> <candidate>` | Score style fidelity 0–100 across Color, Lighting, Pacing, Motion, Audio (+ `--vlm`) |

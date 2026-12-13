@@ -25,8 +25,10 @@ def render_html_report(
     ffmpeg_filter: str,
     gemini4_info: dict[str, Any],
     out_path: Path,
+    personalization: dict[str, Any] | None = None,
 ) -> Path:
     """Render a self-contained visual Style Vault Dossier (report.html)."""
+    pers = personalization or {"personalized": False, "mode": "exact_reference_fidelity", "applied_changes": []}
     codename = (
         director_dna.get("style_codename")
         or director_dna.get("style_name")
@@ -43,9 +45,24 @@ def render_html_report(
     for sw in color_dna.get("dominant_palette") or []:
         hx = _esc(sw.get("hex", "#334155"))
         pct = sw.get("coverage_pct", 0.0)
+        custom_tag = " ★" if sw.get("custom_brand_accent") else ""
         swatches_html.append(
             f'<div class="swatch"><div class="swatch-box" style="background:{hx}"></div>'
-            f'<div class="swatch-hex">{hx}</div><div class="swatch-pct">{pct:.1f}%</div></div>'
+            f'<div class="swatch-hex">{hx}{custom_tag}</div><div class="swatch-pct">{pct:.1f}%</div></div>'
+        )
+
+    # Personalization banner HTML
+    if pers.get("personalized"):
+        changes_li = "".join(f"<li>{_esc(ch)}</li>" for ch in (pers.get("applied_changes") or []))
+        pers_banner = (
+            f'<div class="pers-box"><strong>Personal Signature Layer Active</strong> '
+            f'(Base reverse-engineered DNA preserved in <code>dna/base_dna_snapshot.json</code>)'
+            f'<ul>{changes_li}</ul></div>'
+        )
+    else:
+        pers_banner = (
+            '<div class="pers-box exact"><strong>Exact Reference Fidelity Mode</strong> — '
+            '100% unmodified reverse-engineered style, color LUT, lighting, pacing, and details.</div>'
         )
 
     # Shots grid HTML
@@ -138,6 +155,9 @@ def render_html_report(
   .pillar .spec {{ font-family: ui-monospace, monospace; font-size: 12px; color: var(--ok); margin: 4px 0; }}
   details summary {{ cursor: pointer; color: var(--accent-2); font-size: 12px; margin-top: 8px; }}
   .cmd-box {{ background: #0a1220; border: 1px dashed var(--accent); border-radius: 12px; padding: 14px; font-family: ui-monospace, monospace; font-size: 13px; color: #e0f2fe; }}
+  .pers-box {{ background: rgba(167,139,250,.1); border: 1px solid var(--accent-2); border-radius: 12px; padding: 14px; margin: 14px 0; font-size: 13px; }}
+  .pers-box.exact {{ background: rgba(52,211,153,.08); border-color: var(--ok); }}
+  .pers-box ul {{ margin: 8px 0 0 18px; padding: 0; }}
 </style>
 </head>
 <body>
@@ -146,6 +166,7 @@ def render_html_report(
     <div class="eyebrow">Gemini 4 Video DNA &bull; Self-Contained Style Vault ({_esc(style_slug)})</div>
     <h1>{_esc(codename)}</h1>
     <p class="sub">{_esc(one_line)}</p>
+    {pers_banner}
     <div class="kpis">
       <div class="kpi"><div class="lbl">Source</div><div class="val">{_esc(meta.get('width'))}x{_esc(meta.get('height'))} &middot; {_esc(meta.get('fps'))} fps</div></div>
       <div class="kpi"><div class="lbl">Duration / Shots</div><div class="val">{meta.get('duration_s', 0):.1f}s &middot; {rhythm_metrics.get('shot_count', 0)} shots</div></div>

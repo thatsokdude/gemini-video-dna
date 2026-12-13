@@ -366,3 +366,110 @@ def test_mocked_full_gemini4_pipeline_and_auto_skill_install(tmp_path: Path):
         assert cmp_res["gemini4_visual_critic"]["visual_style_match_score"] == 93
         assert cmp_res["overall_fidelity_score"] >= 90.0
 
+
+def test_personalization_exact_vs_custom_and_reset_roundtrip(tmp_path: Path):
+    """Verify: answering No keeps 100% exact style; answering Yes bakes color/traits into LUT, ASS, CSS, STYLE.md & SKILL.md; reset restores exact."""
+    from video_dna.personalize import StyleOverrides, prompt_interactive_personalization
+    from video_dna.pipeline import personalize_vault
+
+    # 1. Interactive prompt: user answers 'n' -> returns None (100% exact)
+    no_ov = prompt_interactive_personalization(
+        color_dna={"grade_archetype": "warm", "estimated_kelvin": 4200, "saturation_mean": 0.35, "contrast_std": 0.22},
+        lighting_dna={"lighting_style": "rembrandt", "fill_light": {"contrast_ratio": "2.4:1"}},
+        motion_summary={"dominant_camera_move": "pan_right", "dominant_rig_feel": "gimbal"},
+        rhythm_metrics={"pacing_profile": "punchy_editorial", "median_shot_length_s": 1.8},
+        input_fn=lambda _prompt: "n",
+    )
+    assert no_ov is None
+
+    # 2. Interactive prompt: user answers 'yes' with custom color & characteristic traits
+    answers = iter([
+        "yes",
+        "MyBrand",
+        "Sharp minimalist tech filmmaker",
+        "#00F5D4",
+        "400",
+        "1.15",
+        "0.9",
+        "subtle cyan rim light on camera right",
+        "matte-black glasses, warm desk lamp in left corner",
+        "Always punch in 8% on thesis sentence",
+        "Never use flat corporate stock music",
+    ])
+    yes_ov = prompt_interactive_personalization(
+        color_dna={"grade_archetype": "warm", "estimated_kelvin": 4200, "saturation_mean": 0.35, "contrast_std": 0.22},
+        lighting_dna={"lighting_style": "rembrandt", "fill_light": {"contrast_ratio": "2.4:1"}},
+        motion_summary={"dominant_camera_move": "pan_right", "dominant_rig_feel": "gimbal"},
+        rhythm_metrics={"pacing_profile": "punchy_editorial", "median_shot_length_s": 1.8},
+        input_fn=lambda _prompt: next(answers),
+    )
+    assert yes_ov is not None
+    assert yes_ov.brand_name == "MyBrand"
+    assert yes_ov.accent_color_hex == "#00F5D4"
+    assert yes_ov.kelvin_shift == 400
+    assert len(yes_ov.characteristic_traits) == 2
+
+    # Invalid hex rejected cleanly
+    with pytest.raises(ValueError, match="Invalid hex"):
+        StyleOverrides(accent_color_hex="not-a-hex")
+
+    # 3. End-to-end exact vs personalized vault build & LUT/CSS/ASS/SKILL verification
+    ref_video = _synthesize_test_video(tmp_path / "pers_ref.mp4", palette_mode="warm_cinema", shot_durations=(1.3, 1.3))
+    exact_vault = tmp_path / "styles" / "exact-style"
+    custom_vault = tmp_path / "styles" / "custom-style"
+
+    # Exact mode (--exact)
+    assert cli_main(["analyze", str(ref_video), "-o", str(exact_vault), "--offline", "--exact"]) == 0
+    assert verify_vault(exact_vault)["valid"] is True
+    exact_pers = json.loads((exact_vault / "dna" / "personalization.json").read_text(encoding="utf-8"))
+    exact_color = json.loads((exact_vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
+    exact_lut_bytes = (exact_vault / "dna" / "grade.cube").read_bytes()
+    assert exact_pers["personalized"] is False
+    assert "Exact Reference Fidelity" in (exact_vault / "SKILL.md").read_text(encoding="utf-8")
+
+    # Personalized mode via YAML overrides + inline CLI flags
+    ov_yaml = tmp_path / "my_overrides.yaml"
+    ov_yaml.write_text(
+        "brand_name: NovaLab\nkelvin_shift: 500\nsaturation_scale: 1.2\ncharacteristic_traits:\n  - signature matte-black glasses\n",
+        encoding="utf-8",
+    )
+    assert cli_main([
+        "analyze",
+        str(ref_video),
+        "-o",
+        str(custom_vault),
+        "--offline",
+        "--overrides",
+        str(ov_yaml),
+        "--accent-color",
+        "#00F5D4",
+        "--trait",
+        "warm amber desk lamp left corner",
+        "--do-rule",
+        "Open with a 0.3s crisp sound riser",
+    ]) == 0
+
+    ver_custom = verify_vault(custom_vault)
+    assert ver_custom["valid"] is True and ver_custom["passed"] == 10
+
+    custom_pers = json.loads((custom_vault / "dna" / "personalization.json").read_text(encoding="utf-8"))
+    custom_color = json.loads((custom_vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
+    custom_lut_bytes = (custom_vault / "dna" / "grade.cube").read_bytes()
+    assert custom_pers["personalized"] is True
+    assert custom_color["estimated_kelvin"] == exact_color["estimated_kelvin"] + 500
+    assert custom_lut_bytes != exact_lut_bytes  # 3D .cube LUT reflects personalized color shift!
+    assert "#00F5D4" in (custom_vault / "dna" / "style_tokens.css").read_text(encoding="utf-8")
+    assert "&H00D4F500" in (custom_vault / "dna" / "captions.ass").read_text(encoding="utf-8")
+    skill_txt = (custom_vault / "SKILL.md").read_text(encoding="utf-8")
+    assert "signature matte-black glasses" in skill_txt
+    assert "warm amber desk lamp left corner" in skill_txt
+    assert "Open with a 0.3s crisp sound riser" in skill_txt
+
+    # 4. Reset personalized vault back to 100% exact reference fidelity using dna/base_dna_snapshot.json
+    reset_res = personalize_vault(custom_vault, reset_to_exact=True)
+    assert reset_res["personalization"]["personalized"] is False
+    assert verify_vault(custom_vault)["valid"] is True
+    reset_color = json.loads((custom_vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
+    assert reset_color["estimated_kelvin"] == exact_color["estimated_kelvin"]
+
+

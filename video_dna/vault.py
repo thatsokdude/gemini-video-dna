@@ -187,12 +187,16 @@ def _write_style_md(
     director_dna: dict[str, Any],
     shots: list[dict[str, Any]],
     gemini4_info: dict[str, Any],
+    personalization: dict[str, Any] | None = None,
 ) -> Path:
+    pers = personalization or {"personalized": False, "mode": "exact_reference_fidelity", "applied_changes": []}
     frontmatter = {
         "format": "gemini-video-dna-vault",
         "schema_version": VAULT_SCHEMA_VERSION,
         "style_slug": style_slug,
         "codename": codename,
+        "personalized": bool(pers.get("personalized")),
+        "personalization_mode": pers.get("mode", "exact_reference_fidelity"),
         "gemini4_mode": gemini4_info.get("mode", "offline"),
         "gemini4_tier": gemini4_info.get("tier", "offline"),
         "source_resolution": f"{meta.get('width')}x{meta.get('height')}",
@@ -213,6 +217,20 @@ def _write_style_md(
     fill_l = lighting_dna.get("fill_light") or {}
     bsync = audio_dna.get("beat_sync") or {}
 
+    if pers.get("personalized"):
+        changes_md = "\n".join(f"- {ch}" for ch in (pers.get("applied_changes") or []))
+        pers_section = f"""## Personal Characteristic Signature (Layered on Base DNA)
+
+> Mode: `base_plus_personal_signature` (Untouched exact reference baseline preserved in `dna/base_dna_snapshot.json`)
+
+{changes_md}
+"""
+    else:
+        pers_section = """## Personal Characteristic Signature
+
+> Mode: `exact_reference_fidelity` — 100% unmodified reverse-engineered style, color LUT, lighting, motion, and editorial details.
+"""
+
     shot_rows = []
     for s in shots:
         mot = s.get("motion") or {}
@@ -232,6 +250,7 @@ def _write_style_md(
 
 > {director_dna.get('one_line_dna') or director_dna.get('style_summary') or 'Quantitative + Gemini 4 pixel-level video style blueprint.'}
 
+{pers_section}
 ## L1 · Quantitative Fingerprint
 
 - **Color & Optics**: `{color_dna.get('grade_archetype')}` · ~{color_dna.get('estimated_kelvin')}K · sat `{color_dna.get('saturation_mean')}` · contrast `{color_dna.get('contrast_std')}` · black floor `L*={color_dna.get('black_point_l')}` · grain `sigma={color_dna.get('optics_texture', {}).get('grain_sigma')}` · vignette `{color_dna.get('optics_texture', {}).get('vignette_strength')}`
@@ -247,6 +266,8 @@ def _write_style_md(
 |---|---|
 | `SKILL.md` | Ready-to-install Antigravity Skill turning an agent into this video's director & editor |
 | `dna/director_dna.json` | Master Director Style Bible, hook formula, narrative blueprint, Do/Never rules |
+| `dna/personalization.json` | Personalization overrides & applied signature deltas (or exact fidelity record) |
+| `dna/base_dna_snapshot.json` | Untouched original reverse-engineered baseline (for remixing or resetting to exact) |
 | `dna/color_grade.json` | 3-way lift/gamma/gain, LAB palette, tone curve, grain/halation/vignette metrics |
 | `dna/grade.cube` | Standards-compliant 33x33x33 3D LUT for FFmpeg / DaVinci Resolve / Premiere |
 | `dna/lighting_camera.json` | Full 3D lighting rig + optical flow camera physics + handheld jitter FFT |
@@ -288,8 +309,10 @@ def _write_generated_skill_md(
     rhythm: dict[str, Any],
     audio_dna: dict[str, Any],
     director_dna: dict[str, Any],
+    personalization: dict[str, Any] | None = None,
 ) -> Path:
     """Generate a ready-to-install Antigravity SKILL.md specialized for THIS reverse-engineered style."""
+    pers = personalization or {"personalized": False, "mode": "exact_reference_fidelity", "applied_changes": []}
     skill_name = f"style-{style_slug}"[:60].rstrip("-")
     one_line = (director_dna.get("one_line_dna") or director_dna.get("style_summary") or f"{codename} creator style").replace('"', "'")
     do_rules = (
@@ -311,6 +334,20 @@ def _write_generated_skill_md(
         ]
     )
 
+    if pers.get("personalized"):
+        traits = director_dna.get("personal_characteristic_traits") or []
+        traits_md = "\n".join(f"- {t}" for t in traits) if traits else "\n".join(f"- {c}" for c in (pers.get("applied_changes") or []))
+        personal_block = f"""## Personal Characteristic Signature (Custom Layer)
+
+This Skill blends the reverse-engineered base style with the creator's custom personal signature (full details in `dna/personalization.json`; exact reference baseline preserved in `dna/base_dna_snapshot.json`):
+{traits_md}
+"""
+    else:
+        personal_block = """## Fidelity Mode
+
+**Exact Reference Fidelity:** This Skill preserves 100% of the exact reverse-engineered color LUT, lighting rig, camera physics, editing rhythm, captions, and sound design with zero custom overrides.
+"""
+
     skill_md = f"""---
 name: {skill_name}
 description: >-
@@ -324,11 +361,12 @@ description: >-
 You are acting as the original **Director, Cinematographer, Colorist, and Lead Editor** behind `{codename}`.
 > {one_line}
 
+{personal_block}
 ## Style Vault Location
 
 All reference data, hero frames, 3D LUT, CSS/ASS tokens, and Gemini 4 prompts live in:
 - Vault root: `{vault_dir.resolve()}`
-- Start by reading `STYLE.md` (L0/L1/L2 map), then inspect `dna/director_dna.json`, `dna/shots.json`, and 3–6 hero frames in `refs/keyframes/` before writing any script or prompt.
+- Start by reading `STYLE.md` (L0/L1/L2 map), then inspect `dna/director_dna.json`, `dna/personalization.json`, `dna/shots.json`, and 3–6 hero frames in `refs/keyframes/` before writing any script or prompt.
 
 ## Non-Negotiable Style Rules
 
@@ -375,14 +413,20 @@ def _write_new_topic_prompt_md(
     lighting_dna: dict[str, Any],
     rhythm: dict[str, Any],
     audio_dna: dict[str, Any],
+    personalization: dict[str, Any] | None = None,
 ) -> Path:
+    pers = personalization or {"personalized": False, "applied_changes": []}
+    pers_lines = ""
+    if pers.get("personalized") and pers.get("applied_changes"):
+        pers_lines = "\n- **Personal Characteristic Signature**: " + "; ".join(pers["applied_changes"])
+
     md = f"""# New-Topic Director Prompt Pack (`{codename}`)
 
 Use this prompt with **Gemini 4 Carbon** (`gemini-4-carbon`, `thinking_level=HIGH`) or run `video-dna direct` automatically.
 
 Attach from this Style Vault folder:
 1. `STYLE.md`
-2. `dna/director_dna.json` + `dna/shots.json`
+2. `dna/director_dna.json` + `dna/personalization.json` + `dna/shots.json`
 3. Up to 6 hero frames from `refs/keyframes/` (set `media_resolution=HIGH`)
 
 ---
@@ -397,7 +441,7 @@ Match every measured signature from the attached Style Vault:
 - **Color Grade**: `{color_dna.get('grade_archetype')}` (~{color_dna.get('estimated_kelvin')}K, saturation `{color_dna.get('saturation_mean')}`, contrast `{color_dna.get('contrast_std')}`, post-graded with `dna/grade.cube`)
 - **Lighting**: `{lighting_dna.get('lighting_style')}` (ratio `{(lighting_dna.get('fill_light') or {}).get('contrast_ratio')}`, key `{(lighting_dna.get('key_light') or {}).get('side')}`)
 - **Pacing**: `{rhythm.get('pacing_profile')}` (median shot `{rhythm.get('median_shot_length_s')}s`, hook `{rhythm.get('hook_avg_shot_s')}s`)
-- **Audio**: `{(audio_dna.get('loudness') or {}).get('integrated_lufs', -14.0)} LUFS`, BPM ~`{audio_dna.get('bpm_estimate', 0)}`
+- **Audio**: `{(audio_dna.get('loudness') or {}).get('integrated_lufs', -14.0)} LUFS`, BPM ~`{audio_dna.get('bpm_estimate', 0)}`{pers_lines}
 
 Deliver:
 1. Hook (0–3s) + Full Narration Script with vocal delivery & pause cues
@@ -416,13 +460,16 @@ def _build_omni_prompt_templates(
     lighting_dna: dict[str, Any],
     motion_summary: dict[str, Any],
     shots: list[dict[str, Any]],
+    director_dna: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     hero_refs = [f"refs/keyframes/shot_{s['index']:03d}_hero.jpg" for s in shots[:6]]
+    traits = (director_dna or {}).get("personal_characteristic_traits") or []
+    trait_suffix = f" Personal signature traits: {', '.join(traits)}." if traits else ""
     style_suffix = (
         f"Style DNA: {color_dna.get('grade_archetype')} color science (~{color_dna.get('estimated_kelvin')}K), "
         f"{lighting_dna.get('lighting_style')} lighting ({(lighting_dna.get('fill_light') or {}).get('contrast_ratio')} contrast ratio), "
         f"{(lighting_dna.get('optics_depth') or {}).get('dof_character')}, "
-        f"camera feel {motion_summary.get('dominant_rig_feel')}."
+        f"camera feel {motion_summary.get('dominant_rig_feel')}.{trait_suffix}"
     )
     shot_templates = []
     for s in shots:
@@ -477,6 +524,8 @@ def build_style_vault(
     director_dna: dict[str, Any],
     shots: list[dict[str, Any]],
     gemini4_info: dict[str, Any],
+    personalization: dict[str, Any] | None = None,
+    base_dna_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the complete, verified, self-contained Style Vault directory."""
     vault = Path(vault_dir).resolve()
@@ -485,6 +534,15 @@ def build_style_vault(
     prompts_dir = vault / "prompts"
     for d in (dna_dir, refs_dir, prompts_dir):
         d.mkdir(parents=True, exist_ok=True)
+
+    pers = personalization or {"personalized": False, "mode": "exact_reference_fidelity", "applied_changes": [], "overrides": {}}
+    snapshot = base_dna_snapshot or {
+        "color_dna": color_dna,
+        "lighting_dna": lighting_dna,
+        "motion_summary": motion_summary,
+        "rhythm_metrics": rhythm_metrics,
+        "director_dna": director_dna,
+    }
 
     codename = (
         director_dna.get("style_codename")
@@ -517,6 +575,8 @@ def build_style_vault(
     }
 
     _write_json(dna_dir / "director_dna.json", director_dna)
+    _write_json(dna_dir / "personalization.json", pers)
+    _write_json(dna_dir / "base_dna_snapshot.json", snapshot)
     _write_json(dna_dir / "color_grade.json", color_dna_enriched)
     _write_json(dna_dir / "lighting_camera.json", {"lighting": lighting_dna, "motion": motion_summary})
     _write_json(dna_dir / "editing_rhythm.json", rhythm_metrics)
@@ -545,10 +605,11 @@ def build_style_vault(
         lighting_dna=lighting_dna,
         rhythm=rhythm_metrics,
         audio_dna=audio_dna,
+        personalization=pers,
     )
     _write_json(
         prompts_dir / "gemini_omni_prompts.json",
-        _build_omni_prompt_templates(style_slug, codename, color_dna_enriched, lighting_dna, motion_summary, shots),
+        _build_omni_prompt_templates(style_slug, codename, color_dna_enriched, lighting_dna, motion_summary, shots, director_dna),
     )
 
     # 4. Write layered STYLE.md, auto-generated Antigravity SKILL.md, and interactive report.html
@@ -565,6 +626,7 @@ def build_style_vault(
         director_dna=director_dna,
         shots=shots,
         gemini4_info=gemini4_info,
+        personalization=pers,
     )
     _write_generated_skill_md(
         vault / "SKILL.md",
@@ -577,6 +639,7 @@ def build_style_vault(
         rhythm=rhythm_metrics,
         audio_dna=audio_dna,
         director_dna=director_dna,
+        personalization=pers,
     )
     render_html_report(
         style_slug=style_slug,
@@ -591,6 +654,7 @@ def build_style_vault(
         ffmpeg_filter=ffmpeg_filter,
         gemini4_info=gemini4_info,
         out_path=vault / "report.html",
+        personalization=pers,
     )
 
     # 5. Compute SHA-256 manifest of all vault artifacts
@@ -609,6 +673,8 @@ def build_style_vault(
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "style_slug": style_slug,
         "codename": codename,
+        "personalized": bool(pers.get("personalized")),
+        "personalization_mode": pers.get("mode", "exact_reference_fidelity"),
         "lut_file": str(lut_path.relative_to(vault).as_posix()),
         "gemini4_info": gemini4_info,
         "file_count": len(files_index),

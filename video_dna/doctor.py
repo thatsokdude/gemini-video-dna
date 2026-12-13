@@ -119,6 +119,8 @@ REQUIRED_VAULT_FILES = (
     "report.html",
     "manifest.json",
     "dna/director_dna.json",
+    "dna/personalization.json",
+    "dna/base_dna_snapshot.json",
     "dna/color_grade.json",
     "dna/grade.cube",
     "dna/lighting_camera.json",
@@ -192,7 +194,11 @@ def verify_vault(vault_dir: str | Path) -> dict[str, Any]:
 
     # 1. Required files present
     missing = [rel for rel in REQUIRED_VAULT_FILES if not (vault / rel).is_file()]
-    _add("required_files", len(missing) == 0, "all 22 core vault files present" if not missing else f"missing: {missing}")
+    _add(
+        "required_files",
+        len(missing) == 0,
+        f"all {len(REQUIRED_VAULT_FILES)} core vault files present" if not missing else f"missing: {missing}",
+    )
 
     # 2. SHA-256 manifest verification
     manifest_p = vault / "manifest.json"
