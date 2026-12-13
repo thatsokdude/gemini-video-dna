@@ -10,11 +10,11 @@ from typing import Any
 import numpy as np
 
 from .audio_dna import analyze_audio_dna
-from .color_science import analyze_color_science
+from .color_science import analyze_color_science, detect_active_frame_crop
 from .gemini4_client import Gemini4Client, MediaAttachment, is_configured
 from .lighting import analyze_lighting_rig
 from .models import get_tier_routing
-from .motion_physics import analyze_shot_motion, summarize_video_motion
+from .motion_physics import analyze_all_shots_motion, summarize_video_motion
 from .prompts import STYLE_CRITIC_PROMPT, SYSTEM_INSTRUCTION_FORENSICS
 from .shots import detect_shots, extract_shot_keyframes
 
@@ -30,9 +30,10 @@ def _extract_candidate_dna(video_path: Path, work_dir: Path) -> tuple[dict[str, 
     all_frames = [img for fl in frames_map.values() for img in fl]
     if not all_frames:
         raise RuntimeError(f"No readable frames extracted from {video_path}")
-    color_dna = analyze_color_science(all_frames)
-    lighting_dna = analyze_lighting_rig(all_frames)
-    motions = [analyze_shot_motion(video_path, s) for s in shots]
+    active_crop = detect_active_frame_crop(all_frames)
+    color_dna = analyze_color_science(all_frames, active_crop=active_crop)
+    lighting_dna = analyze_lighting_rig(all_frames, active_crop=active_crop)
+    motions = analyze_all_shots_motion(video_path, shots, active_crop=active_crop)
     motion_summary = summarize_video_motion(motions)
     audio_dna = analyze_audio_dna(video_path, rhythm.get("cut_timestamps_s") or [], work_dir / "audio")
     hero_paths = [Path(s.hero_frame_path) for s in shots if s.hero_frame_path and Path(s.hero_frame_path).is_file()]

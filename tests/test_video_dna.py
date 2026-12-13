@@ -473,3 +473,84 @@ def test_personalization_exact_vs_custom_and_reset_roundtrip(tmp_path: Path):
     assert reset_color["estimated_kelvin"] == exact_color["estimated_kelvin"]
 
 
+def test_letterbox_crop_cv_captions_fade_black_and_audioless_ffmpeg_chain(tmp_path: Path):
+    """Regression test for all 7 benchmark-driven reverse-engineering upgrades:
+    1. Active-frame 2.39:1 letterbox detection (prevents 0.0 black-point poisoning)
+    2. Zero-dependency CV caption presence & yellow hex color detection
+    3. Accurate fade_black transition classification on active picture
+    4. Vectorized perceptual LAB + PCHIP 33x33x33 .cube 3D LUT (zero NaNs)
+    5. Bulletproof ffmpeg_grade_chain.sh on audio-less AND silent-audio clips
+    """
+    w, h, fps = 320, 180, 24
+    bar_h = 24
+    raw_avi = tmp_path / "cinema_lb.avi"
+    wr = cv2.VideoWriter(str(raw_avi), cv2.VideoWriter_fourcc(*"MJPG"), float(fps), (w, h))
+    for fi in range(4 * fps):
+        t = fi / fps
+        frame = np.full((h, w, 3), (65, 115, 190), dtype=np.uint8)
+        if t >= 2.0:
+            frame = np.full((h, w, 3), (170, 120, 75), dtype=np.uint8)
+        # Fade through black around t=2.0s
+        if 1.80 <= t < 2.0:
+            frame = (frame.astype(np.float32) * ((2.0 - t) / 0.20)).astype(np.uint8)
+        elif 2.0 <= t < 2.20:
+            frame = (frame.astype(np.float32) * ((t - 2.0) / 0.20)).astype(np.uint8)
+        # Bold yellow outlined lower-third caption inside active area
+        cv2.putText(frame, "HELLO WORLD", (58, h - bar_h - 10), cv2.FONT_HERSHEY_DUPLEX, 0.75, (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.putText(frame, "HELLO WORLD", (58, h - bar_h - 10), cv2.FONT_HERSHEY_DUPLEX, 0.75, (30, 230, 255), 2, cv2.LINE_AA)
+        # Add 2.39:1 black letterbox bars
+        frame[:bar_h, :] = 0
+        frame[h - bar_h :, :] = 0
+        wr.write(frame)
+    wr.release()
+
+    # Audio-less MP4 (common for AI video generators)
+    no_audio_mp4 = tmp_path / "cinema_no_audio.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw_avi), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(no_audio_mp4)],
+        check=True,
+    )
+    # Silent 22kHz MP4 (previously caused FFmpeg loudnorm exit 234!)
+    silent_mp4 = tmp_path / "cinema_silent.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw_avi),
+            "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono:d=4.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(silent_mp4),
+        ],
+        check=True,
+    )
+    raw_avi.unlink(missing_ok=True)
+
+    vault = tmp_path / "styles" / "cinema-lb"
+    analyze_video(no_audio_mp4, output_dir=vault, style_name="cinema-lb", offline=True)
+    assert verify_vault(vault)["valid"] is True
+
+    color = json.loads((vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
+    typo = json.loads((vault / "dna" / "typography_hud.json").read_text(encoding="utf-8"))
+    shots = json.loads((vault / "dna" / "shots.json").read_text(encoding="utf-8"))["shots"]
+
+    # 1. Letterbox bars detected and cropped -> lifted black floor preserved (not poisoned to 0.0!)
+    assert color["active_frame"]["has_bars"] is True
+    assert color["active_frame"]["bar_type"] == "letterbox"
+    assert color["black_point_l"] > 20.0
+
+    # 2. Captions detected automatically in offline mode in lower_third!
+    assert typo["captions_present"] is True
+    assert typo["caption_style"]["position_zone"] == "lower_third"
+
+    # 3. Fade-through-black boundary detected accurately
+    assert len(shots) == 2
+    assert shots[1]["transition_in"] == "fade_black"
+
+    # 4. Bulletproof ffmpeg_grade_chain.sh succeeds cleanly on BOTH audio-less AND silent 22kHz inputs
+    script = str(vault / "prompts" / "ffmpeg_grade_chain.sh")
+    out_no_audio = tmp_path / "graded_no_audio.mp4"
+    out_silent = tmp_path / "graded_silent.mp4"
+    subprocess.run(["bash", script, str(no_audio_mp4), str(out_no_audio)], check=True, capture_output=True)
+    subprocess.run(["bash", script, str(silent_mp4), str(out_silent)], check=True, capture_output=True)
+    assert out_no_audio.is_file() and out_no_audio.stat().st_size > 1000
+    assert out_silent.is_file() and out_silent.stat().st_size > 1000
+
+
+

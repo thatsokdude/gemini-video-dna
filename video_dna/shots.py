@@ -1,4 +1,5 @@
-"""Shot boundary detection, transition classification, keyframe extraction, and storyboard generation."""
+"""Multi-Cue Shot Boundary Detection (12 FPS Spatial-Grid + Histogram + Edge + Jump-Cut + Fade/Flash),
+Keyframe Extraction, and Annotated Master Storyboard Generator."""
 
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from .color_science import crop_to_active, detect_active_frame_crop
 
 
 @dataclass
@@ -44,22 +47,37 @@ def _hsv_hist(bgr: np.ndarray) -> np.ndarray:
     return hist.flatten()
 
 
-def _edge_map(gray: np.ndarray) -> np.ndarray:
-    return (cv2.Canny(gray, 60, 150) > 0).astype(np.float32)
+def _edge_map(gray_u8: np.ndarray) -> np.ndarray:
+    return (cv2.Canny(gray_u8, 60, 150) > 0).astype(np.float32)
+
+
+def _spatial_grid_diff(g1: np.ndarray, g2: np.ndarray, rows: int = 4, cols: int = 6) -> tuple[float, float]:
+    """Compute top-quartile and mean 6x4 grid-cell pixel diff.
+
+    Crucial for catching jump cuts and same-set tabletop/product cuts where the
+    background stays identical so global HSV histograms barely shift.
+    """
+    diff = np.abs(g1 - g2)
+    h, w = diff.shape
+    ch = max(1, h // rows)
+    cw = max(1, w // cols)
+    trimmed = diff[: ch * rows, : cw * cols].reshape(rows, ch, cols, cw)
+    cell_means = trimmed.mean(axis=(1, 3)).ravel()
+    return float(np.percentile(cell_means, 80)), float(cell_means.mean())
 
 
 def detect_shots(
     video_path: str | Path,
     *,
-    sample_fps: float = 6.0,
-    min_shot_s: float = 0.45,
-    hist_threshold: float = 0.42,
-    luma_threshold: float = 0.20,
+    sample_fps: float = 12.0,
+    min_shot_s: float = 0.40,
+    hist_threshold: float = 0.34,
+    luma_threshold: float = 0.14,
 ) -> tuple[list[ShotSegment], dict[str, Any]]:
-    """Detect shot boundaries and classify transitions using dual-channel HSV + luminance + edge metrics.
+    """Detect shot boundaries and classify transitions using 4 complementary cues at 12 FPS.
 
-    Returns ``(shots, rhythm_metrics)`` where ``rhythm_metrics`` captures the full
-    frame-difference curve and editing cadence distribution.
+    Uses sequential `cap.grab()` decoding, active-frame letterbox exclusion, spatial grid
+    jump-cut detection, and active-luma fade-through-black / flash-white detection.
     """
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -70,111 +88,164 @@ def detect_shots(
     duration_s = total_frames / native_fps if total_frames > 0 and native_fps > 0 else 0.0
     step = max(1, int(round(native_fps / max(1.0, sample_fps))))
 
+    # First grab a lightweight sequence of resized frames to detect any letterbox/pillarbox bars
+    sampled_small: list[tuple[int, float, np.ndarray]] = []
+    fidx = 0
+    try:
+        while True:
+            ok = cap.grab()
+            if not ok:
+                break
+            if fidx % step == 0:
+                ret, frame = cap.retrieve()
+                if not ret:
+                    break
+                small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+                sampled_small.append((fidx, fidx / native_fps, small))
+            fidx += 1
+    finally:
+        cap.release()
+
+    if not sampled_small:
+        raise RuntimeError(f"Video produced zero readable frames: {video_path}")
+    if duration_s <= 0:
+        duration_s = sampled_small[-1][1] + (step / native_fps)
+
+    # Detect letterbox/pillarbox bars on evenly spaced frames so matte bars never bias cuts/fades
+    probe_idx = np.linspace(0, len(sampled_small) - 1, min(14, len(sampled_small))).astype(int)
+    active_crop = detect_active_frame_crop([sampled_small[i][2] for i in probe_idx])
+
     times: list[float] = []
     frame_ids: list[int] = []
     hist_diffs: list[float] = []
     luma_diffs: list[float] = []
+    spatial_diffs: list[float] = []
     edge_diffs: list[float] = []
     mean_lumas: list[float] = []
 
     prev_hist: np.ndarray | None = None
     prev_gray: np.ndarray | None = None
     prev_edge: np.ndarray | None = None
-    fidx = 0
 
-    try:
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            if fidx % step == 0:
-                small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
-                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-                h = _hsv_hist(small)
-                ed = _edge_map((gray * 255).astype(np.uint8))
+    for fi, t_s, small in sampled_small:
+        act = crop_to_active(small, active_crop)
+        gray_u8 = cv2.cvtColor(act, cv2.COLOR_BGR2GRAY)
+        gray = gray_u8.astype(np.float32) / 255.0
+        h_vec = _hsv_hist(act)
+        ed_map = _edge_map(gray_u8)
 
-                times.append(fidx / native_fps)
-                frame_ids.append(fidx)
-                mean_lumas.append(float(gray.mean()))
+        times.append(t_s)
+        frame_ids.append(fi)
+        mean_lumas.append(float(gray.mean()))
 
-                if prev_hist is not None and prev_gray is not None and prev_edge is not None:
-                    h_diff = float(cv2.compareHist(prev_hist, h, cv2.HISTCMP_BHATTACHARYYA))
-                    l_diff = float(np.abs(gray - prev_gray).mean())
-                    union = float(np.maximum(ed, prev_edge).sum()) + 1e-6
-                    inter = float(np.minimum(ed, prev_edge).sum())
-                    e_diff = 1.0 - (inter / union)
-                    hist_diffs.append(h_diff)
-                    luma_diffs.append(l_diff)
-                    edge_diffs.append(e_diff)
-                else:
-                    hist_diffs.append(0.0)
-                    luma_diffs.append(0.0)
-                    edge_diffs.append(0.0)
+        if prev_hist is not None and prev_gray is not None and prev_edge is not None:
+            h_diff = float(cv2.compareHist(prev_hist, h_vec, cv2.HISTCMP_BHATTACHARYYA))
+            sp_q80, l_diff = _spatial_grid_diff(gray, prev_gray)
+            union = float(np.maximum(ed_map, prev_edge).sum()) + 1e-6
+            inter = float(np.minimum(ed_map, prev_edge).sum())
+            e_diff = 1.0 - (inter / union)
+            hist_diffs.append(h_diff)
+            luma_diffs.append(l_diff)
+            spatial_diffs.append(sp_q80)
+            edge_diffs.append(e_diff)
+        else:
+            hist_diffs.append(0.0)
+            luma_diffs.append(0.0)
+            spatial_diffs.append(0.0)
+            edge_diffs.append(0.0)
 
-                prev_hist = h
-                prev_gray = gray
-                prev_edge = ed
-            fidx += 1
-    finally:
-        cap.release()
-
-    if duration_s <= 0 and times:
-        duration_s = times[-1] + (step / native_fps)
-    if not times:
-        raise RuntimeError(f"Video produced zero readable frames: {video_path}")
+        prev_hist = h_vec
+        prev_gray = gray
+        prev_edge = ed_map
 
     n = len(times)
     hd = np.array(hist_diffs, dtype=np.float32)
     ld = np.array(luma_diffs, dtype=np.float32)
+    sp = np.array(spatial_diffs, dtype=np.float32)
     ed = np.array(edge_diffs, dtype=np.float32)
     lum = np.array(mean_lumas, dtype=np.float32)
 
-    # Combined score with adaptive local baseline
-    combined = 0.55 * hd + 0.30 * (ld * 2.5) + 0.15 * ed
-    cuts: list[tuple[int, str, float, float]] = []  # (sample_idx, transition_type, trans_dur, conf)
+    # Combined multi-cue discontinuity score
+    combined = 0.42 * hd + 0.28 * (sp * 2.1) + 0.18 * (ld * 2.5) + 0.12 * ed
+    dt_step = step / native_fps
 
+    # Step A: First detect true Fade-Through-Black and Flash-White valleys/peaks on active luma
+    cuts: list[tuple[int, str, float, float]] = []
+    fade_black_indices: set[int] = set()
+    for i in range(2, n - 1):
+        # Local luminance minimum < 0.065 surrounded by lit frames (> 0.16) within +-0.6s
+        win = max(2, int(round(0.65 / max(0.02, dt_step))))
+        if lum[i] < 0.065 and lum[i] <= lum[i - 1] and lum[i] <= lum[i + 1]:
+            pre_hi = float(lum[max(0, i - win) : i].max()) if i > 0 else 0.0
+            post_hi = float(lum[i + 1 : min(n, i + win + 1)].max()) if i + 1 < n else 0.0
+            if pre_hi > 0.16 and post_hi > 0.16:
+                fade_black_indices.add(i)
+
+    # Step B: Multi-cue adaptive local-maximum cut detection
     last_cut_t = -min_shot_s * 2.0
     for i in range(1, n):
         t = times[i]
         if t - last_cut_t < min_shot_s:
             continue
-        lo = max(0, i - 6)
-        hi = min(n, i + 7)
-        neighbors = [float(combined[j]) for j in range(lo, hi) if abs(j - i) > 1]
-        baseline = float(np.median(neighbors)) if neighbors else 0.05
-        ratio = float(combined[i]) / max(baseline, 0.04)
 
-        is_hard = (hd[i] >= hist_threshold or ld[i] >= luma_threshold) and ratio >= 2.2
-        is_strong_spike = combined[i] >= 0.48 and ratio >= 1.8
-
-        # Detect fade through black/white
-        is_fade_black = i >= 2 and lum[i - 1] < 0.06 and lum[i] > 0.14 and lum[max(0, i - 3)] > 0.14
-        is_fade_white = i >= 2 and lum[i - 1] > 0.93 and lum[i] < 0.85 and lum[max(0, i - 3)] < 0.85
-
-        if is_fade_black:
-            cuts.append((i, "fade_black", round(step / native_fps * 2.0, 3), 0.92))
+        # Direct fade-through-black boundary
+        if i in fade_black_indices:
+            cuts.append((i, "fade_black", round(dt_step * 4.0, 3), 0.94))
             last_cut_t = t
-        elif is_fade_white:
-            cuts.append((i, "flash", round(step / native_fps * 1.5, 3), 0.90))
+            continue
+
+        # Direct flash-white transition
+        if i >= 2 and i + 1 < n and lum[i] > 0.92 and lum[i - 2] < 0.78 and lum[min(n - 1, i + 2)] < 0.78:
+            cuts.append((i, "flash", round(dt_step * 2.0, 3), 0.91))
             last_cut_t = t
-        elif is_hard or is_strong_spike:
-            # Distinguish hard cut vs dissolve/whip-pan by checking adjacent frame ramp
-            prev_hi = combined[i - 1] > baseline * 1.9 if i > 1 else False
-            next_hi = combined[i + 1] > baseline * 1.9 if i + 1 < n else False
-            if prev_hi and next_hi and ld[i] < 0.22:
+            continue
+
+        # Require local peak in a 3-sample neighborhood so one transition never double-fires
+        if i + 1 < n and combined[i] < combined[i + 1] * 0.98:
+            continue
+        if combined[i] < combined[i - 1] * 0.98:
+            continue
+
+        # Check if a fade_black valley sits right next to this cut (avoid mislabeling fade as whip_pan!)
+        near_fade = any(abs(i - fb) <= max(2, int(round(0.30 / max(0.02, dt_step)))) for fb in fade_black_indices)
+        if near_fade:
+            continue
+
+        lo = max(0, i - 10)
+        hi = min(n, i + 11)
+        neighbors = [float(combined[j]) for j in range(lo, hi) if abs(j - i) > 2]
+        baseline = float(np.median(neighbors)) if neighbors else 0.04
+        sp_neighbors = [float(sp[j]) for j in range(lo, hi) if abs(j - i) > 2]
+        sp_base = float(np.median(sp_neighbors)) if sp_neighbors else 0.02
+
+        ratio = float(combined[i]) / max(baseline, 0.035)
+        sp_ratio = float(sp[i]) / max(sp_base, 0.015)
+
+        is_hard = (hd[i] >= hist_threshold or ld[i] >= luma_threshold) and ratio >= 2.0
+        is_strong_spike = combined[i] >= 0.42 and ratio >= 1.85
+        # Same-set / tabletop / talking-head jump-cut detector (spatial grid spikes sharply on a calm shot)
+        is_jump_cut = sp[i] >= 0.185 and sp_ratio >= 5.0 and hd[i] >= 0.17 and ratio >= 2.5
+
+        if is_hard or is_strong_spike or is_jump_cut:
+            prev_hi = combined[i - 1] > max(baseline * 2.1, 0.20) if i > 1 else False
+            next_hi = combined[i + 1] > max(baseline * 2.1, 0.20) if i + 1 < n else False
+            sharp_spike = combined[i] >= 2.2 * max(combined[i - 1], combined[i + 1] if i + 1 < n else 0.0)
+            if is_jump_cut and not is_hard and not is_strong_spike:
+                tr_type = "jump_cut"
+                tr_dur = 0.0
+            elif prev_hi and next_hi and ld[i] < 0.18 and not sharp_spike:
                 tr_type = "dissolve"
-                tr_dur = round(step / native_fps * 3.0, 3)
-            elif prev_hi or next_hi:
-                tr_type = "whip_pan" if ed[i] > 0.82 else "dissolve"
-                tr_dur = round(step / native_fps * 2.0, 3)
+                tr_dur = round(dt_step * 4.0, 3)
+            elif (prev_hi and next_hi) and ed[i] > 0.84 and ld[i] >= 0.12 and not sharp_spike:
+                tr_type = "whip_pan"
+                tr_dur = round(dt_step * 2.5, 3)
             else:
                 tr_type = "hard_cut"
                 tr_dur = 0.0
-            conf = float(min(0.99, max(0.55, combined[i] * 1.35)))
+            conf = float(min(0.99, max(0.58, combined[i] * 1.4)))
             cuts.append((i, tr_type, tr_dur, round(conf, 3)))
             last_cut_t = t
 
-    # Build ShotSegments
     boundaries = [(0, "start", 0.0, 1.0)] + cuts
     shots: list[ShotSegment] = []
     for idx, (si, tr_type, tr_dur, conf) in enumerate(boundaries):
@@ -249,12 +320,6 @@ def detect_shots(
     return shots, rhythm_metrics
 
 
-def _read_frame_at(cap: cv2.VideoCapture, frame_idx: int) -> np.ndarray | None:
-    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, frame_idx))
-    ok, frame = cap.read()
-    return frame if ok else None
-
-
 def _sharpness_score(bgr: np.ndarray) -> float:
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
@@ -267,71 +332,82 @@ def extract_shot_keyframes(
     *,
     max_width: int = 1280,
 ) -> dict[int, list[np.ndarray]]:
-    """Extract first, mid, last, and sharpest hero frames + 3-up contact sheet per shot.
-
-    Returns ``{shot_index: [first_bgr, mid_bgr, last_bgr]}`` for downstream pixel analysis.
-    """
+    """Extract first, mid, last, and sharpest hero frames + 3-up contact sheet in ONE sequential pass."""
     out_dir = Path(keyframes_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Plan all target frame indices in ascending order so we decode sequentially (no random seeks!)
+    targets: dict[int, list[tuple[int, str]]] = {}
+    for s in shots:
+        span = max(1, s.end_frame - s.start_frame)
+        f_first = s.start_frame + min(3, max(0, span // 10))
+        f_mid = s.start_frame + span // 2
+        f_last = max(f_first, s.end_frame - min(3, max(0, span // 10)))
+        for label, fi in (("first", f_first), ("mid", f_mid), ("last", f_last)):
+            targets.setdefault(fi, []).append((s.index, label))
+
+    max_target = max(targets.keys()) if targets else 0
+    captured: dict[int, dict[str, np.ndarray]] = {}
+
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video for keyframe extraction: {video_path}")
 
-    shot_frames: dict[int, list[np.ndarray]] = {}
+    fidx = 0
     try:
-        for s in shots:
-            span = max(1, s.end_frame - s.start_frame)
-            f_first = s.start_frame + min(2, max(0, span // 10))
-            f_mid = s.start_frame + span // 2
-            f_last = max(f_first, s.end_frame - min(2, max(0, span // 10)))
-
-            candidates: list[tuple[str, np.ndarray]] = []
-            for label, fi in (("first", f_first), ("mid", f_mid), ("last", f_last)):
-                img = _read_frame_at(cap, fi)
-                if img is not None:
-                    candidates.append((label, img))
-
-            if not candidates:
-                continue
-
-            bgr_list = [img for _, img in candidates]
-            shot_frames[s.index] = bgr_list
-
-            # Resize helper preserving aspect ratio
-            def _save(img: np.ndarray, dest: Path) -> str:
-                h, w = img.shape[:2]
-                if w > max_width:
-                    nh = max(2, int(round(h * (max_width / w))))
-                    img = cv2.resize(img, (max_width, nh), interpolation=cv2.INTER_AREA)
-                cv2.imwrite(str(dest), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
-                return str(dest)
-
-            saved_map: dict[str, str] = {}
-            for label, img in candidates:
-                p = out_dir / f"shot_{s.index:03d}_{label}.jpg"
-                saved_map[label] = _save(img, p)
-
-            # Pick sharpest candidate as hero frame for ULTRA_HIGH Gemini 4 inspection
-            hero_img = max(bgr_list, key=_sharpness_score)
-            hero_path = out_dir / f"shot_{s.index:03d}_hero.jpg"
-            s.hero_frame_path = _save(hero_img, hero_path)
-            s.first_frame_path = saved_map.get("first", s.hero_frame_path)
-            s.mid_frame_path = saved_map.get("mid", s.hero_frame_path)
-            s.last_frame_path = saved_map.get("last", s.hero_frame_path)
-
-            # Build 3-panel contact sheet for the shot
-            thumbs = []
-            tw = 360
-            for _, img in candidates:
-                h, w = img.shape[:2]
-                th = max(2, int(round(h * (tw / max(1, w)))))
-                thumbs.append(cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA))
-            sheet = np.hstack(thumbs)
-            sheet_path = out_dir / f"shot_{s.index:03d}_sheet.jpg"
-            cv2.imwrite(str(sheet_path), sheet, [cv2.IMWRITE_JPEG_QUALITY, 88])
-            s.contact_sheet_path = str(sheet_path)
+        while fidx <= max_target:
+            ok = cap.grab()
+            if not ok:
+                break
+            if fidx in targets:
+                ret, frame = cap.retrieve()
+                if ret:
+                    for s_idx, label in targets[fidx]:
+                        captured.setdefault(s_idx, {})[label] = frame.copy()
+            fidx += 1
     finally:
         cap.release()
+
+    shot_frames: dict[int, list[np.ndarray]] = {}
+    for s in shots:
+        cmap = captured.get(s.index) or {}
+        candidates = [(lbl, cmap[lbl]) for lbl in ("first", "mid", "last") if lbl in cmap]
+        if not candidates:
+            continue
+
+        bgr_list = [img for _, img in candidates]
+        shot_frames[s.index] = bgr_list
+
+        def _save(img: np.ndarray, dest: Path) -> str:
+            h, w = img.shape[:2]
+            if w > max_width:
+                nh = max(2, int(round(h * (max_width / w))))
+                img = cv2.resize(img, (max_width, nh), interpolation=cv2.INTER_AREA)
+            cv2.imwrite(str(dest), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            return str(dest)
+
+        saved_map: dict[str, str] = {}
+        for label, img in candidates:
+            p = out_dir / f"shot_{s.index:03d}_{label}.jpg"
+            saved_map[label] = _save(img, p)
+
+        hero_img = max(bgr_list, key=_sharpness_score)
+        hero_path = out_dir / f"shot_{s.index:03d}_hero.jpg"
+        s.hero_frame_path = _save(hero_img, hero_path)
+        s.first_frame_path = saved_map.get("first", s.hero_frame_path)
+        s.mid_frame_path = saved_map.get("mid", s.hero_frame_path)
+        s.last_frame_path = saved_map.get("last", s.hero_frame_path)
+
+        thumbs = []
+        tw = 360
+        for _, img in candidates:
+            h, w = img.shape[:2]
+            th = max(2, int(round(h * (tw / max(1, w)))))
+            thumbs.append(cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA))
+        sheet = np.hstack(thumbs)
+        sheet_path = out_dir / f"shot_{s.index:03d}_sheet.jpg"
+        cv2.imwrite(str(sheet_path), sheet, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        s.contact_sheet_path = str(sheet_path)
 
     return shot_frames
 

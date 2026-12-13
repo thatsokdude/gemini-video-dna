@@ -153,12 +153,18 @@ def measure_frame_lighting(bgr: np.ndarray) -> dict[str, Any]:
     }
 
 
-def analyze_lighting_rig(frames: list[np.ndarray]) -> dict[str, Any]:
-    """Aggregate per-frame lighting metrics into a unified 3D Virtual Lighting Blueprint."""
+def analyze_lighting_rig(
+    frames: list[np.ndarray],
+    *,
+    active_crop: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Aggregate per-frame lighting metrics (on active picture area) into a unified 3D Virtual Lighting Blueprint."""
+    from .color_science import crop_to_active
+
     if not frames:
         raise ValueError("analyze_lighting_rig requires at least one frame")
 
-    per = [measure_frame_lighting(f) for f in frames[:20]]
+    per = [measure_frame_lighting(crop_to_active(f, active_crop)) for f in frames[:20]]
     ratio = round(float(np.median([p["contrast_ratio"] for p in per])), 2)
     stops = round(float(np.median([p["contrast_stops"] for p in per])), 2)
     az = round(float(np.median([p["key_azimuth_deg"] for p in per])), 1)

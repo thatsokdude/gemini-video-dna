@@ -72,6 +72,8 @@ def analyze_audio_dna(
     work.mkdir(parents=True, exist_ok=True)
     wav_path = extract_audio_wav(video_path, work / "audio_mono.wav", sample_rate=22050, mono=True)
     if wav_path is None:
+        if plot_path is not None:
+            _render_silent_audio_profile(Path(plot_path), cut_timestamps_s)
         return {
             "has_audio": False,
             "loudness": {"integrated_lufs": -70.0, "loudness_range_lu": 0.0, "true_peak_dbtp": -70.0},
@@ -287,3 +289,18 @@ def _render_audio_profile(
     )
     img.save(out_path)
     return out_path
+
+
+def _render_silent_audio_profile(out_path: Path, cuts_s: list[float]) -> Path:
+    """Render a clean dark-mode card when source video has no audio stream."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGB", (1120, 300), (11, 15, 23))
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default()
+    draw.text((24, 16), "AUDIO & RHYTHM DNA  |  NO AUDIO STREAM DETECTED (AUDIO-LESS SOURCE)", fill=(232, 238, 248), font=font)
+    draw.rounded_rectangle([24, 48, 1096, 248], radius=10, fill=(18, 24, 36), outline=(42, 54, 74))
+    draw.line([(36, 148), (1084, 148)], fill=(56, 72, 98), width=2)
+    draw.text((40, 128), f"Source contains video only ({len(cuts_s)} shot cut(s) detected; add voiceover/BGM in post).", fill=(155, 170, 196), font=font)
+    img.save(out_path)
+    return out_path
+

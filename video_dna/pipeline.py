@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from .audio_dna import analyze_audio_dna
-from .color_science import analyze_color_science
+from .color_science import analyze_color_science, detect_active_frame_crop
 from .gemini4_client import Gemini4Client, MediaAttachment, is_configured
 from .lighting import analyze_lighting_rig
 from .models import GEMINI_OMNI_MODEL, get_tier_routing
-from .motion_physics import analyze_shot_motion, summarize_video_motion
+from .motion_physics import analyze_all_shots_motion, summarize_video_motion
 from .personalize import StyleOverrides, apply_personalization, prompt_interactive_personalization
 from .probe import extract_clip, extract_motion_strip, probe_video
 from .prompts import (
@@ -23,6 +23,7 @@ from .prompts import (
     SYSTEM_INSTRUCTION_FORENSICS,
 )
 from .shots import detect_shots, extract_shot_keyframes, render_master_storyboard
+from .typography import detect_caption_and_overlay_dna
 from .vault import build_style_vault, install_vault_skill, slugify
 
 
@@ -151,16 +152,16 @@ def analyze_video(
     if not all_frames:
         raise RuntimeError(f"Could not extract any analyzable frames from {vpath}")
 
-    # 3. Pixel-level Color Science + Optics + 3D Lighting Rig
-    color_dna = analyze_color_science(all_frames)
-    lighting_dna = analyze_lighting_rig(all_frames)
+    # 3. Active-frame letterbox detection + Pixel-level Color Science + Optics + 3D Lighting Rig + CV Captions
+    active_crop = detect_active_frame_crop(all_frames)
+    color_dna = analyze_color_science(all_frames, active_crop=active_crop)
+    lighting_dna = analyze_lighting_rig(all_frames, active_crop=active_crop)
+    cv_typography = detect_caption_and_overlay_dna(all_frames, active_crop=active_crop)
 
-    # 4. Per-shot Optical Flow, Camera Trajectory & Handheld Jitter FFT
-    shot_motions: list[dict[str, Any]] = []
+    # 4. Single-pass Sequential Optical Flow, Camera Trajectory & Handheld Jitter FFT
+    shot_motions = analyze_all_shots_motion(vpath, shots, active_crop=active_crop)
     shot_dicts: list[dict[str, Any]] = []
-    for s in shots:
-        mot = analyze_shot_motion(vpath, s)
-        shot_motions.append(mot)
+    for s, mot in zip(shots, shot_motions):
         sd = s.to_dict()
         sd["motion"] = mot
         shot_dicts.append(sd)
@@ -343,6 +344,11 @@ def analyze_video(
             rhythm=rhythm_metrics,
             audio_dna=audio_dna,
         )
+
+    if not director_dna.get("typography_and_packaging"):
+        director_dna["typography_and_packaging"] = cv_typography
+    elif not (director_dna["typography_and_packaging"] or {}).get("captions_present") and cv_typography.get("captions_present"):
+        director_dna["typography_and_packaging"] = cv_typography
 
     # 7. Snapshot untouched exact base DNA, then optionally personalize before building Vault & Skill
     base_snapshot = {
