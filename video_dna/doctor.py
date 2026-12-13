@@ -131,6 +131,7 @@ REQUIRED_VAULT_FILES = (
     "dna/audio_dna.json",
     "dna/shots.json",
     "dna/production_forensics.json",
+    "dna/toolchain_repos.json",
     "refs/master_storyboard.jpg",
     "refs/color_palette.png",
     "refs/lighting_rig.svg",

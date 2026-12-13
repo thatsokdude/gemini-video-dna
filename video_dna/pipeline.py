@@ -118,6 +118,7 @@ def analyze_video(
     global_skill: bool = False,
     overrides: StyleOverrides | None = None,
     interactive: bool = False,
+    search_github_repos: bool = False,
 ) -> dict[str, Any]:
     """Run the complete reverse-engineering pipeline and produce a self-contained Style Vault."""
     vpath = Path(video_path).expanduser().resolve()
@@ -391,6 +392,7 @@ def analyze_video(
         gemini4_info=gemini4_info,
         personalization=pers_record,
         base_dna_snapshot=base_snapshot,
+        search_github_repos=search_github_repos,
     )
 
     installed_skill_path = ""
@@ -517,6 +519,8 @@ def direct_new_video(
     color_dna = json.loads((vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
     pers_p = vault / "dna" / "personalization.json"
     personalization = json.loads(pers_p.read_text(encoding="utf-8")) if pers_p.is_file() else {"personalized": False}
+    tc_p = vault / "dna" / "toolchain_repos.json"
+    toolchain_repos = json.loads(tc_p.read_text(encoding="utf-8")) if tc_p.is_file() else {}
     lighting_cam = json.loads((vault / "dna" / "lighting_camera.json").read_text(encoding="utf-8"))
     rhythm = json.loads((vault / "dna" / "editing_rhythm.json").read_text(encoding="utf-8"))
     audio_dna = json.loads((vault / "dna" / "audio_dna.json").read_text(encoding="utf-8"))
@@ -532,6 +536,7 @@ def direct_new_video(
         "style_slug": slug,
         "codename": manifest.get("codename"),
         "personalization": personalization,
+        "toolchain_repos": toolchain_repos,
         "director_dna": director_dna,
         "color_grade": color_dna,
         "lighting_camera": lighting_cam,

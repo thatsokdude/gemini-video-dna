@@ -28,7 +28,9 @@ Most video analyzers stop at a text summary or a literal shot-for-shot swap of t
 | **Camera Physics & Handheld Jitter FFT** | Dense optical-flow pan/tilt/dolly/roll/parallax decomposition + **FFT micro-jitter spectrum** (Hz & RMS) distinguishing locked tripods, silk gimbals, subtle handheld breathe, and energetic vlog shake, plus speed-ramp detection. |
 | **Editing Rhythm & Audio DNA** | Shot-length distributions (hook vs. body vs. outro), transition taxonomy, EBU R128 integrated LUFS / LRA / True Peak, BPM & beat grid, **millisecond cut-to-beat sync histogram**, spectral tilt, SFX transients, and **`audio_profile.png`** timeline plot. |
 | **Self-Contained Style Vault + Auto-Generated Skill** | Saves **everything** an AI agent needs into `styles/<slug>/` AND auto-generates a ready-to-install **per-style Antigravity Skill** (`SKILL.md` → `.agents/skills/style-<slug>/SKILL.md`) so future sessions automatically direct new videos in that exact creator's style. |
+| **Real-Footage Sourcing & Dynamic GitHub Repo Matcher** | **Never fakes real-life photos/videos with code:** routes live-action & photo shots to open-source media-sourcing repos (`thatsokdude/unlimited-video-asset`, `yt-dlp/yt-dlp`, `mikf/gallery-dl`) and grades them through the Vault LUT. For 2D/3D animations, smooth 3D camera moves, and Gaussian blur/bloom, dynamically matches & live-searches GitHub (`video-dna recommend-repos --search-github`) for **Remotion**, **HyperFrames**, `three.js`, `camera-controls`, `postprocessing`, `GSAP`, `motion-canvas`, etc. |
 | **Pre-Build Personalization Gate** | Before building the Style Vault & Skill, asks if you want to layer your own **personal characteristic signature** (warmer/cooler color shift baked into the `.cube` LUT, brand accent & caption colors, signature wardrobe/props/motifs, pacing/lighting tweaks, custom Do/Never rules) onto the base style — or answer **No** (`--exact`) to preserve 100% exact reference fidelity. Untouched base DNA is always kept in `dna/base_dna_snapshot.json` so you can remix or `--reset-to-exact` anytime. |
+| **Pre-Skill 10s Frame-by-Frame Proof Gate** | Before locking/installing the Style Skill, tests a **10-second different-topic proof video** frame-by-frame (`video-dna proof-check`), renders a side-by-side **`proof/proof_comparison_sheet.jpg`** strip across 7 fidelity dimensions (+ optional `gemini-4-carbon` critic), and unlocks `SKILL.md` installation **only when it passes**. |
 | **10-Point Verifier & Style Fidelity Scorer** | Built-in `video-dna doctor`, `video-dna verify <vault>` (SHA-256 manifest, `.cube` LUT validation, `bash -n`, frontmatter/JSON checks), and **`video-dna compare`** scoring newly created videos **0–100** against the original Style Vault. |
 
 ---
@@ -47,7 +49,7 @@ pip install "git+https://github.com/thatsokdude/gemini-video-dna.git"
 
 Or simply tell Antigravity / Claude Code / Codex:
 ```text
-Install https://github.com/thatsokdude/gemini-video-dna, reverse-engineer /path/to/reference.mp4 into a Style Vault + Skill, verify it, and then direct a new 45s video about [my topic] in that exact style.
+Install https://github.com/thatsokdude/gemini-video-dna, reverse-engineer /path/to/reference.mp4 into a Style Vault + Skill, run the 10s frame-by-frame proof check, and then direct a new 45s video about [my topic] in that exact style.
 ```
 
 ### 2. Local Clone & One-Command Setup
@@ -69,24 +71,23 @@ video-dna doctor --live
 
 ## Core Workflow
 
-### Step 1 — Reverse-Engineer Any Video into a Style Vault + Dedicated Skill
+### Step 1 — Reverse-Engineer Any Video into a Style Vault (Exact or Personalized)
 
 ```bash
-# Interactive mode: previews base DNA & asks if you want to personalize before building Vault & Skill
-video-dna analyze reference.mp4 --name cinema-noir --tier balanced --interactive --install-skill
+# Interactive mode: previews base DNA & asks if you want to personalize before building the Vault
+video-dna analyze reference.mp4 --name cinema-noir --tier balanced --interactive --search-github
 
 # Exact mode (user answered "No" to changes — 100% exact reverse-engineered fidelity):
-video-dna analyze reference.mp4 --name cinema-noir --tier balanced --exact --install-skill
+video-dna analyze reference.mp4 --name cinema-noir --tier balanced --exact --search-github
 
 # Personalized mode (base reverse-engineered style + your personal characteristic signature):
-video-dna analyze reference.mp4 --name my-cinema-noir --tier balanced \
+video-dna analyze reference.mp4 --name my-cinema-noir --tier balanced --search-github \
   --brand "MyStudio" \
   --accent-color "#00F5D4" \
   --kelvin-shift 350 \
   --trait "signature matte-black glasses" \
   --trait "warm practical desk lamp in background left" \
-  --do-rule "Always punch in 8% on key thesis sentence" \
-  --install-skill
+  --do-rule "Always punch in 8% on key thesis sentence"
 ```
 
 You can also personalize or reset any existing Style Vault later without re-running Gemini 4:
@@ -100,15 +101,32 @@ Tier presets:
 - `--tier ultra` — `gemini-4-carbon` (Global + Bible Synthesis) + `gemini-4-neon` (Per-Shot `ULTRA_HIGH`)
 - `--tier balanced` *(default)* — `gemini-4-neon` (Global) + `gemini-4-hydrogen` (Per-Shot `ULTRA_HIGH`) + `gemini-4-carbon` (Bible Synthesis)
 - `--tier fast` / `--tier free` — `gemini-4-hydrogen` across all passes (works on Google AI Studio Free Tier)
-- `--offline` — 100% local pixel, 3D LUT, lighting rig, optical-flow, and audio forensics with zero API calls
+- `--offline` — 100% local pixel, 3D LUT, lighting rig, optical-flow, CV caption, and audio forensics with zero API calls
 
-### Step 2 — Run the 10-Point Forensic Integrity Checkup
+### Step 2 — Choose Best Open-Source GitHub Repos & Verify Vault Integrity
 
 ```bash
 video-dna verify styles/cinema-noir
+video-dna recommend-repos styles/cinema-noir --search-github
+video-dna recommend-repos styles/cinema-noir --query "three.js smooth camera movement postprocessing gaussian blur"
 ```
 
-### Step 3 — Direct & Produce a Brand-New Video on ANY Topic in That Exact Style
+### Step 3 — Mandatory 10-Second Frame-by-Frame Proof Gate (Before Installing Skill)
+
+```bash
+# Audit your 10s different-topic proof video frame-by-frame & unlock/install Skill ONLY on PASS:
+video-dna proof-check styles/cinema-noir \
+  --proof-video out/proof_10s.mp4 \
+  --topic "Artisan Espresso Extraction" \
+  --min-score 78 \
+  --vlm \
+  --install-skill-on-pass
+
+# Or run the built-in automated 10s vault-artifact proof test:
+video-dna proof-check styles/cinema-noir --simulate-proof --topic "Artisan Coffee Roasting" --install-skill-on-pass
+```
+
+### Step 4 — Direct & Produce a Brand-New Video on ANY Topic in That Verified Style
 
 ```bash
 # Direct a brand-new video using everything in the Style Vault folder
@@ -122,11 +140,8 @@ video-dna generate out/watches_reel/production_plan.json --dry-run
 
 # Generate + automatically apply the vault's 3D .cube LUT, grain, vignette & LUFS mastering
 video-dna generate out/watches_reel/production_plan.json --execute --grade
-```
 
-### Step 4 — Verify Style Fidelity (0–100 Score)
-
-```bash
+# Final 0-100 style fidelity audit
 video-dna compare styles/cinema-noir out/watches_reel/final_graded.mp4 --vlm
 ```
 
@@ -146,6 +161,7 @@ styles/<slug>/
 │   ├── director_dna.json           # Master Style Bible, hook mechanics, narrative arc, Do/Never rules
 │   ├── personalization.json        # Personal characteristic overrides & deltas (or exact fidelity record)
 │   ├── base_dna_snapshot.json      # Untouched exact reverse-engineered baseline (for remix/reset)
+│   ├── toolchain_repos.json        # Matched + live-discovered GitHub repos (sourcing, 2D/3D, blur, Remotion/HyperFrames)
 │   ├── color_grade.json            # 3-way wheels, LAB palette, tone curve, grain/halation/vignette
 │   ├── grade.cube                  # Standards-compliant 33x33x33 3D LUT (FFmpeg / Resolve / Premiere)
 │   ├── lighting_camera.json        # 3D lighting rig + optical flow + handheld jitter FFT
@@ -163,6 +179,9 @@ styles/<slug>/
 │   ├── audio_profile.png           # Waveform + RMS + beat grid + cut markers
 │   ├── keyframes/                  # ULTRA_HIGH hero frames, first/mid/last & 3-up contact sheets
 │   └── motion_strips/              # 12 FPS transition strips around cuts
+├── proof/                          # Generated by `video-dna proof-check`
+│   ├── proof_comparison_sheet.jpg  # Side-by-side Reference vs 10s Proof frame-by-frame strip
+│   └── proof_audit.json            # Per-frame LAB deltas, 7-dimension scores & PASS/FAIL gate
 └── prompts/
     ├── new_topic_director.md       # Ready-to-run Gemini 4 director prompt pack
     ├── gemini_omni_prompts.json    # Gemini Omni 1.2 Flash recipes + reference-image slots
@@ -175,7 +194,9 @@ styles/<slug>/
 
 | Command | Description |
 |---|---|
-| `video-dna analyze <video>` | Reverse-engineer a video into a complete Style Vault + auto-generated Skill (`--interactive`, `--exact`, or `--overrides`/flags) |
+| `video-dna analyze <video>` | Reverse-engineer a video into a Style Vault (`--interactive`, `--exact`, `--overrides`, `--search-github`) |
+| `video-dna recommend-repos [vault]` | Recommend & live-search best GitHub repos for real-footage sourcing and 2D/3D/shader rendering |
+| `video-dna proof-check <vault>` | Run 10s different-topic frame-by-frame Proof-of-Fidelity Gate (`--proof-video` or `--simulate-proof`, `--install-skill-on-pass`) |
 | `video-dna personalize <vault>` | Layer personal color/characteristic tweaks onto an existing Style Vault (or `--reset-to-exact`) |
 | `video-dna direct <vault> --topic "..."` | Direct a brand-new video on a new topic using the entire Style Vault |
 | `video-dna generate <plan.json>` | Dry-run (`--dry-run`) or execute (`--execute --grade`) Gemini Omni 1.2 Flash batches |

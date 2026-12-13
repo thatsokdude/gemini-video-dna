@@ -553,4 +553,123 @@ def test_letterbox_crop_cv_captions_fade_black_and_audioless_ffmpeg_chain(tmp_pa
     assert out_silent.is_file() and out_silent.stat().st_size > 1000
 
 
+def test_repo_matcher_real_footage_and_2d_3d_recommendations(tmp_path: Path):
+    """Verify real-footage GitHub sourcing policy, 2D/3D/blur/camera repo matching, and CLI manifest integrity."""
+    from video_dna.repo_matcher import recommend_toolchain_repos
+
+    # 1. Live-action / real-footage video -> recommends unlimited-video-asset, yt-dlp, gallery-dl
+    live_res = recommend_toolchain_repos(
+        color_dna={"grade_archetype": "cinematic_warm"},
+        lighting_dna={"optics_depth": {"bg_blur_ratio": 0.48, "bokeh_est": "shallow"}},
+        motion_summary={"dominant_camera_move": "pan_right", "median_flat_vector_ratio": 0.04},
+        director_dna={"production_verdict": {"primary_medium": "live_action", "evidence": ["real documentary photo", "street footage"]}},
+        typography={"captions_present": True},
+        search_github=False,
+    )
+    live_repos = {r["repo"] for r in live_res["recommended_repos"]}
+    assert "thatsokdude/unlimited-video-asset" in live_repos
+    assert "yt-dlp/yt-dlp" in live_repos
+    assert "mikf/gallery-dl" in live_repos
+    assert "NEVER rebuild real-life photos" in live_res["routing_policy"]["real_life_footage_and_photos"]["rule"]
+
+    # 2. 3D + smooth camera + Gaussian blur + hand-drawn 2D motion graphics -> matches 3D/shader/Remotion/HyperFrames stack
+    anim_res = recommend_toolchain_repos(
+        color_dna={"grade_archetype": "neon_cyber"},
+        lighting_dna={"optics_depth": {"bg_blur_ratio": 0.35, "bokeh_est": "shallow"}},
+        motion_summary={"dominant_camera_move": "dolly_zoom_in", "median_flat_vector_ratio": 0.65},
+        director_dna={
+            "production_verdict": {
+                "primary_medium": "3d_cgi_and_motion_graphics",
+                "evidence": ["3d camera orbit", "gaussian blur glow bloom", "watercolor sketch ink"],
+            }
+        },
+        typography={"captions_present": True},
+        search_github=False,
+    )
+    anim_repos = {r["repo"] for r in anim_res["recommended_repos"]}
+    assert "remotion-dev/remotion" in anim_repos
+    assert "heygen-com/hyperframes" in anim_repos
+    assert "mrdoob/three.js" in anim_repos
+    assert "yomotsu/camera-controls" in anim_repos
+    assert "pmndrs/postprocessing" in anim_repos
+    assert "acamposuribe/p5.brush" in anim_repos
+    assert len(anim_res["auto_github_search_queries"]) >= 2
+
+    # 3. Vault creation includes dna/toolchain_repos.json AND CLI recommend-repos keeps manifest.json SHA-256 valid
+    ref_video = _synthesize_test_video(tmp_path / "rm_ref.mp4", palette_mode="warm_cinema", shot_durations=(1.3, 1.3))
+    vault = tmp_path / "styles" / "rm-vault"
+    analyze_video(ref_video, output_dir=vault, style_name="rm-vault", offline=True)
+    assert (vault / "dna" / "toolchain_repos.json").is_file()
+    assert verify_vault(vault)["valid"] is True
+
+    fake_hits = [
+        {"repo": "pmndrs/react-three-fiber", "url": "https://github.com/pmndrs/react-three-fiber", "stars": 28000, "language": "TypeScript", "description": "React renderer for Three.js"}
+    ]
+    with patch("video_dna.repo_matcher.search_github_repos", return_value=fake_hits):
+        rc = cli_main(["recommend-repos", str(vault), "--query", "three.js smooth camera orbit", "--json"])
+        assert rc == 0
+
+    tc_json = json.loads((vault / "dna" / "toolchain_repos.json").read_text(encoding="utf-8"))
+    assert "three.js smooth camera orbit" in tc_json["live_github_discoveries"]
+    # Manifest SHA-256 stays 10/10 PASS after live refresh!
+    ver = verify_vault(vault)
+    assert ver["valid"] is True and ver["passed"] == 10
+
+
+def test_pre_skill_10s_frame_by_frame_proof_gate(tmp_path: Path):
+    """Verify 10s different-topic proof video passes frame-by-frame audit & unlocks Skill, while drifted video FAILS & locks Skill."""
+    from video_dna.proof_gate import build_automated_proof_video, run_frame_by_frame_proof_audit
+
+    ref_video = _synthesize_test_video(tmp_path / "proof_ref.mp4", palette_mode="warm_cinema", shot_durations=(1.5, 1.5, 1.5))
+    drifted_video = _synthesize_test_video(tmp_path / "proof_drifted.mp4", palette_mode="cool_highkey", shot_durations=(4.0,))
+    vault = tmp_path / "styles" / "proof-cinema"
+
+    analyze_video(ref_video, output_dir=vault, style_name="proof-cinema", offline=True)
+    assert verify_vault(vault)["valid"] is True
+
+    # 1. Build real 10s different-topic proof video using vault LUT + cadence + lighting + motion
+    proof_mp4 = build_automated_proof_video(vault, topic="Artisan Espresso Roasting", duration_s=10.0)
+    assert proof_mp4.is_file() and proof_mp4.stat().st_size > 5000
+
+    # 2. Frame-by-frame proof gate PASSES and unlocks/installs the Skill
+    skills_ok_dir = tmp_path / "skills_unlocked"
+    audit_pass = run_frame_by_frame_proof_audit(
+        vault,
+        proof_mp4,
+        topic="Artisan Espresso Roasting",
+        min_score=70.0,
+        use_vlm=False,
+        install_skill_on_pass=True,
+        skill_target_root=skills_ok_dir,
+    )
+    assert audit_pass["frames_audited"] >= 6
+    assert Path(audit_pass["comparison_sheet"]).is_file()
+    assert (vault / "proof" / "proof_audit.json").is_file()
+    assert audit_pass["passed"] is True, f"Expected proof pass, got: {audit_pass}"
+    assert audit_pass["skill_installed"] is True
+    assert Path(audit_pass["installed_skill_path"]).is_file()
+    assert json.loads((vault / "manifest.json").read_text(encoding="utf-8"))["proof_verified"] is True
+    assert verify_vault(vault)["valid"] is True
+
+    # 3. Radically drifted video FAILS frame-by-frame gate and keeps Skill LOCKED
+    skills_blocked_dir = tmp_path / "skills_blocked"
+    audit_fail = run_frame_by_frame_proof_audit(
+        vault,
+        drifted_video,
+        topic="Wrong Style Video",
+        min_score=80.0,
+        use_vlm=False,
+        install_skill_on_pass=True,
+        skill_target_root=skills_blocked_dir,
+    )
+    assert audit_fail["passed"] is False
+    assert audit_fail["skill_installed"] is False
+    assert not skills_blocked_dir.exists()
+    assert len(audit_fail["discrepancies"]) >= 1
+
+    # 4. CLI proof-check returns exit 1 on failure and exit 0 on pass
+    assert cli_main(["proof-check", str(vault), "--proof-video", str(drifted_video), "--min-score", "80"]) == 1
+    assert cli_main(["proof-check", str(vault), "--proof-video", str(proof_mp4), "--min-score", "70"]) == 0
+
+
 

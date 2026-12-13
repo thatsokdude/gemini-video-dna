@@ -178,10 +178,10 @@ NEW VIDEO BRIEF:
 
 Direct a BRAND-NEW original video on the requested topic that feels 100% indistinguishable in style, framing, lighting, color science, camera movement, editing rhythm, caption design, and sound design from the original creator's work. Do NOT reuse the original video's topic, footage, or characters—create fresh content strictly obeying the Style Vault's DNA.
 
-Important constraints for Gemini Omni 1.2 Flash (`gemini-omni-1.2-flash`):
-- Max single generation clip length: 15.0 seconds (batch continuous or closely related shots cleanly within <= 12s units, or 1 shot per unit for maximum control).
-- Up to 6 reference images per generation for character/style consistency.
-- Native synchronized audio supported.
+CRITICAL PRODUCTION ROUTING RULES:
+1. REAL-LIFE FOOTAGE & PHOTOS: NEVER fake real-life photography or live-action footage using HTML/Canvas/SVG code! Route those shots to `real_footage_sourcing`, specify exact search queries for `thatsokdude/unlimited-video-asset` / `yt-dlp` / `gallery-dl`, and edit/grade them through `prompts/ffmpeg_grade_chain.sh` (`dna/grade.cube` + grain + vignette + LUFS).
+2. 2D/3D ANIMATION & MOTION GRAPHICS: Route to `remotion` or `hyperframes` and explicitly name the best open-source GitHub repos from `toolchain_repos` (e.g., `mrdoob/three.js`, `yomotsu/camera-controls`, `pmndrs/postprocessing` for Gaussian blur/bloom/DOF, `greensock/GSAP`, `motion-canvas/motion-canvas`).
+3. AI VIDEO SHOTS (`gemini-omni-1.2-flash`): Max single generation clip length 15.0s (batch cleanly <= 12s), up to 6 reference images, native synchronized audio supported.
 
 Return a single JSON object:
 {{
@@ -206,7 +206,9 @@ Return a single JSON object:
       "end_s": 2.5,
       "duration_s": 2.5,
       "narrative_role": "hook|setup|escalation|proof|twist|climax|cta",
-      "production_route": "gemini_omni|live_shoot|code_overlay|stock_broll",
+      "production_route": "real_footage_sourcing|remotion|hyperframes|gemini_omni|live_shoot",
+      "recommended_github_repos": ["e.g. thatsokdude/unlimited-video-asset or pmndrs/postprocessing"],
+      "media_search_query": "Exact real-world video/photo search query when production_route=real_footage_sourcing, else empty",
       "transition_in": "hard_cut|whip_pan|dissolve|flash|match_cut",
       "framing_and_lens": "Exact shot size, angle, focal length, DOF",
       "camera_move": "Exact trajectory matching the vault's motion DNA",

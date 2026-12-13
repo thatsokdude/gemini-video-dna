@@ -18,6 +18,7 @@ from . import __version__
 from .color_science import build_ffmpeg_grade_filter, export_cube_lut, render_color_palette_card
 from .lighting import render_lighting_rig_svg
 from .models import GEMINI_OMNI_MODEL, GEMINI_OMNI_SPECS
+from .repo_matcher import recommend_toolchain_repos
 from .report import render_html_report
 
 VAULT_SCHEMA_VERSION = "1.0"
@@ -295,6 +296,7 @@ def _write_style_md(
 | `dna/style_tokens.css` | CSS custom properties for Remotion / HyperFrames / HTML overlays |
 | `dna/audio_dna.json` | EBU R128 loudness, BPM, beat sync, spectral balance, SFX cues |
 | `dna/shots.json` | Shot-by-shot cinematography, pixel evidence, and reusable style-template prompts |
+| `dna/toolchain_repos.json` | Matched open-source GitHub repos for real-footage sourcing (`yt-dlp` / `unlimited-video-asset` / `gallery-dl`) and 2D/3D animation/shaders (Remotion / HyperFrames / Three.js / GSAP / postprocessing) |
 | `refs/master_storyboard.jpg` | Full annotated contact sheet across all shots |
 | `refs/color_palette.png` | Dominant swatches + Luma tone curve card |
 | `refs/lighting_rig.svg` | Top-down 2D studio lighting & camera diagram |
@@ -328,9 +330,11 @@ def _write_generated_skill_md(
     audio_dna: dict[str, Any],
     director_dna: dict[str, Any],
     personalization: dict[str, Any] | None = None,
+    toolchain_repos: dict[str, Any] | None = None,
 ) -> Path:
     """Generate a ready-to-install Antigravity SKILL.md specialized for THIS reverse-engineered style."""
     pers = personalization or {"personalized": False, "mode": "exact_reference_fidelity", "applied_changes": []}
+    tc = toolchain_repos or {}
     skill_name = f"style-{style_slug}"[:60].rstrip("-")
     one_line = (director_dna.get("one_line_dna") or director_dna.get("style_summary") or f"{codename} creator style").replace('"', "'")
     do_rules = (
@@ -366,12 +370,19 @@ This Skill blends the reverse-engineered base style with the creator's custom pe
 **Exact Reference Fidelity:** This Skill preserves 100% of the exact reverse-engineered color LUT, lighting rig, camera physics, editing rhythm, captions, and sound design with zero custom overrides.
 """
 
+    repo_lines = [
+        f"- `{r['repo']}` (`{r['category']}`): {r['why']} — Install: `{r['install_hint']}`"
+        for r in (tc.get("recommended_repos") or [])[:10]
+    ]
+    repo_section = "\n".join(repo_lines) if repo_lines else "- Run `video-dna recommend-repos . --search-github` to discover open-source repos."
+
     skill_md = f"""---
 name: {skill_name}
 description: >-
-  Direct, script, generate, grade, and edit brand-new videos in the exact '{codename}' creator style
-  reverse-engineered by gemini-video-dna. Use when the user asks to make a new video on any topic
-  matching the '{style_slug}' look, lighting, camera physics, editing rhythm, captions, and sound design.
+  Direct, script, source real footage, build 2D/3D motion graphics, generate, grade, and edit brand-new
+  videos in the exact '{codename}' creator style reverse-engineered by gemini-video-dna. Use when the user
+  asks to make a new video on any topic matching the '{style_slug}' look, lighting, camera physics,
+  editing rhythm, captions, and sound design.
 ---
 
 # {codename} — Dedicated Video Style Skill (`{skill_name}`)
@@ -382,9 +393,21 @@ You are acting as the original **Director, Cinematographer, Colorist, and Lead E
 {personal_block}
 ## Style Vault Location
 
-All reference data, hero frames, 3D LUT, CSS/ASS tokens, and Gemini 4 prompts live in:
+All reference data, hero frames, 3D LUT, CSS/ASS tokens, open-source GitHub repo recommendations, and Gemini 4 prompts live in:
 - Vault root: `{vault_dir.resolve()}`
-- Start by reading `STYLE.md` (L0/L1/L2 map), then inspect `dna/director_dna.json`, `dna/personalization.json`, `dna/shots.json`, and 3–6 hero frames in `refs/keyframes/` before writing any script or prompt.
+- Start by reading `STYLE.md` (L0/L1/L2 map), then inspect `dna/director_dna.json`, `dna/toolchain_repos.json`, `dna/personalization.json`, `dna/shots.json`, and 3–6 hero frames in `refs/keyframes/`.
+
+## Open-Source GitHub Toolchain & Real-Media Sourcing Policy
+
+Preferred Programmatic Renderer: **`{tc.get('preferred_renderer', 'remotion')}`** (full list in `dna/toolchain_repos.json`).
+
+1. **Real-Life Footage & Photos (NEVER Fake With Code):**
+   - Never recreate real-world photos or live-action clips with HTML/Canvas/SVG drawing.
+   - Use **`thatsokdude/unlimited-video-asset`**, **`yt-dlp/yt-dlp`**, or **`mikf/gallery-dl`** to search & download matching real-world clips/photos for the new topic, then edit & grade them with `prompts/ffmpeg_grade_chain.sh` (`dna/grade.cube` + grain + vignette + LUFS) so they match the reference video's exact style.
+2. **2D/3D Animations, Smooth Camera Motion, Gaussian Blur & Rich Visuals:**
+   - Render programmatic scenes in **Remotion** (`remotion-dev/remotion`) or **HyperFrames** (`heygen-com/hyperframes`) importing `dna/style_tokens.css`.
+   - Use the matched GitHub repos below — and run `video-dna recommend-repos "{vault_dir.resolve()}" --search-github --query "<effect>"` whenever a shot needs specialized 3D camera motion, Gaussian/Kawase blur, bloom/halation, or kinetic animation libraries:
+{repo_section}
 
 ## Non-Negotiable Style Rules
 
@@ -400,23 +423,23 @@ All reference data, hero frames, 3D LUT, CSS/ASS tokens, and Gemini 4 prompts li
    ```bash
    video-dna direct "{vault_dir.resolve()}" --topic "<USER_TOPIC>" --duration 45 -o out/new_video
    ```
-   This reads the entire Style Vault (`STYLE.md`, `dna/*.json`, hero keyframes) and outputs a shot-by-shot script, `gemini-omni-1.2-flash` generation batches, Remotion/HTML overlay instructions, and audio cues.
-2. **Generate Video Shots (`gemini-omni-1.2-flash`)** *(always dry-run & confirm cost first)*:
-   ```bash
-   video-dna generate out/new_video/production_plan.json --dry-run
-   # After user approval:
-   video-dna generate out/new_video/production_plan.json --execute --grade
-   ```
-3. **Apply Exact Pixel-Level Color Grade, Grain, Vignette & Audio Mastering**:
+2. **Source Real Footage OR Build 2D/3D Scenes OR Generate AI Shots**:
+   - Real-life shots: search & download real clips/photos (`unlimited-video-asset` / `yt-dlp` / `gallery-dl`), trim to exact vault rhythm, and grade with `prompts/ffmpeg_grade_chain.sh`.
+   - 2D/3D / motion-graphics shots: build in Remotion or HyperFrames using the repos in `dna/toolchain_repos.json`.
+   - AI shots (`gemini-omni-1.2-flash`): always dry-run first:
+     ```bash
+     video-dna generate out/new_video/production_plan.json --dry-run
+     video-dna generate out/new_video/production_plan.json --execute --grade
+     ```
+3. **Apply Exact Pixel-Level Color Grade, Grain, Vignette, Captions & Audio Mastering**:
    ```bash
    bash "{vault_dir.resolve()}/prompts/ffmpeg_grade_chain.sh" raw_cut.mp4 final_graded.mp4 "{vault_dir.resolve()}/dna/captions.ass"
    ```
-   Or import `dna/style_tokens.css` into Remotion / HyperFrames for exact typography & motion easing.
-4. **Verify Style Fidelity Against the Original Vault**:
+4. **Frame-by-Frame Proof Check Against the Original Vault**:
    ```bash
-   video-dna compare "{vault_dir.resolve()}" final_graded.mp4 --vlm
+   video-dna proof-check "{vault_dir.resolve()}" --proof-video final_graded.mp4 --vlm
    ```
-   Target a **>= 85/100 Style Fidelity Score** across Color, Lighting, Pacing, Motion, and Audio!
+   Target **>= 80/100** with zero drifted frames!
 """
     out_path.write_text(skill_md, encoding="utf-8")
     return out_path
@@ -544,6 +567,7 @@ def build_style_vault(
     gemini4_info: dict[str, Any],
     personalization: dict[str, Any] | None = None,
     base_dna_snapshot: dict[str, Any] | None = None,
+    search_github_repos: bool = False,
 ) -> dict[str, Any]:
     """Assemble the complete, verified, self-contained Style Vault directory."""
     vault = Path(vault_dir).resolve()
@@ -580,7 +604,7 @@ def build_style_vault(
     render_color_palette_card(color_dna_enriched, refs_dir / "color_palette.png")
     render_lighting_rig_svg(lighting_dna, refs_dir / "lighting_rig.svg")
 
-    # 2. Write structured DNA JSON files
+    # 2. Write structured DNA JSON files + matched open-source GitHub toolchain repos
     typography = director_dna.get("typography_and_packaging") or {
         "captions_present": False,
         "caption_style": {
@@ -595,6 +619,14 @@ def build_style_vault(
         },
         "graphics_and_hud": [],
     }
+    toolchain_repos = recommend_toolchain_repos(
+        color_dna=color_dna_enriched,
+        lighting_dna=lighting_dna,
+        motion_summary=motion_summary,
+        director_dna=director_dna,
+        typography=typography,
+        search_github=search_github_repos,
+    )
 
     _write_json(dna_dir / "director_dna.json", director_dna)
     _write_json(dna_dir / "personalization.json", pers)
@@ -605,6 +637,7 @@ def build_style_vault(
     _write_json(dna_dir / "typography_hud.json", typography)
     _write_json(dna_dir / "audio_dna.json", audio_dna)
     _write_json(dna_dir / "shots.json", {"shot_count": len(shots), "shots": shots})
+    _write_json(dna_dir / "toolchain_repos.json", toolchain_repos)
     _write_json(
         dna_dir / "production_forensics.json",
         {
@@ -662,6 +695,7 @@ def build_style_vault(
         audio_dna=audio_dna,
         director_dna=director_dna,
         personalization=pers,
+        toolchain_repos=toolchain_repos,
     )
     render_html_report(
         style_slug=style_slug,

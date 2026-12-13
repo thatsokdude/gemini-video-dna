@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
@@ -16,6 +17,8 @@ from .doctor import run_doctor, verify_vault
 from .gemini4_client import Gemini4Client
 from .personalize import StyleOverrides
 from .pipeline import analyze_video, direct_new_video, personalize_vault
+from .proof_gate import build_automated_proof_video, run_frame_by_frame_proof_audit
+from .repo_matcher import recommend_toolchain_repos, search_github_repos
 from .vault import install_vault_skill
 
 
@@ -118,6 +121,7 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         global_skill=args.global_skill,
         overrides=overrides,
         interactive=interactive,
+        search_github_repos=bool(getattr(args, "search_github", False)),
     )
     if args.json:
         _print_json(result)
@@ -341,6 +345,99 @@ def _cmd_list_styles(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_recommend_repos(args: argparse.Namespace) -> int:
+    if args.vault:
+        vault = Path(args.vault).expanduser().resolve()
+        if not (vault / "manifest.json").is_file():
+            print(f"[ERROR] Not a valid Style Vault: {vault}", file=sys.stderr)
+            return 1
+        color = json.loads((vault / "dna" / "color_grade.json").read_text(encoding="utf-8"))
+        lc = json.loads((vault / "dna" / "lighting_camera.json").read_text(encoding="utf-8"))
+        director = json.loads((vault / "dna" / "director_dna.json").read_text(encoding="utf-8"))
+        typo = json.loads((vault / "dna" / "typography_hud.json").read_text(encoding="utf-8"))
+        res = recommend_toolchain_repos(
+            color_dna=color,
+            lighting_dna=lc.get("lighting") or {},
+            motion_summary=lc.get("motion") or {},
+            director_dna=director,
+            typography=typo,
+            search_github=bool(args.search_github),
+            custom_query=args.query,
+        )
+        # Refresh vault's dna/toolchain_repos.json when live search ran and keep manifest.json SHA-256 synced
+        if args.search_github or args.query:
+            tc_path = vault / "dna" / "toolchain_repos.json"
+            raw_bytes = (json.dumps(res, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            tc_path.write_bytes(raw_bytes)
+            mf_path = vault / "manifest.json"
+            mf = json.loads(mf_path.read_text(encoding="utf-8"))
+            mf.setdefault("files", {})["dna/toolchain_repos.json"] = {
+                "bytes": len(raw_bytes),
+                "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            }
+            mf["file_count"] = len(mf["files"])
+            mf_path.write_text(json.dumps(mf, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        if not args.query:
+            print("[ERROR] Provide either a <vault> path or --query '<capability>'.", file=sys.stderr)
+            return 1
+        res = {"query": args.query, "live_github_discoveries": {args.query: search_github_repos(args.query, limit=args.limit)}}
+
+    if args.json:
+        _print_json(res)
+    else:
+        if res.get("preferred_renderer"):
+            print(f"Preferred Programmatic Renderer: {res['preferred_renderer']}")
+            print(f"Detected Capabilities: {', '.join(res.get('detected_capabilities') or [])}")
+            print("\nMatched Open-Source GitHub Toolchain:")
+            for r in res.get("recommended_repos") or []:
+                print(f"  - {r['repo']:34s} [{r['category']}]  ->  {r['install_hint']}")
+        for q, hits in (res.get("live_github_discoveries") or {}).items():
+            print(f"\nLive GitHub Search ({q!r}):")
+            for h in hits:
+                print(f"  * {h['repo']:36s} ★{h.get('stars', 0):<6d}  {h.get('description', '')[:90]}")
+    return 0
+
+
+def _cmd_proof_check(args: argparse.Namespace) -> int:
+    vault = Path(args.vault).expanduser().resolve()
+    if args.proof_video:
+        pvid = Path(args.proof_video).expanduser().resolve()
+    elif args.simulate_proof:
+        pvid = build_automated_proof_video(vault, topic=args.topic, duration_s=args.duration)
+    else:
+        print("[ERROR] Pass --proof-video <10s_test.mp4> OR --simulate-proof to run the 10s frame-by-frame proof gate.", file=sys.stderr)
+        return 1
+
+    audit = run_frame_by_frame_proof_audit(
+        vault,
+        pvid,
+        topic=args.topic,
+        min_score=args.min_score,
+        use_vlm=bool(args.vlm),
+        tier=args.tier,
+        install_skill_on_pass=bool(args.install_skill_on_pass),
+        global_skill=bool(args.global_skill),
+    )
+    if args.json:
+        _print_json(audit)
+    else:
+        badge = "PASS" if audit["passed"] else "FAIL (SKILL LOCKED)"
+        print(f"[{badge}] Frame-by-Frame Proof Gate: {audit['overall_proof_score']}/100 (min {audit['min_required_score']})")
+        print(f"  Topic:            {audit['proof_topic']}")
+        print(f"  Frames Audited:   {audit['frames_audited']} (outliers: {audit['outlier_frame_count']})")
+        print(f"  Comparison Sheet: {audit['comparison_sheet']}")
+        for dim, sc in audit["dimension_scores"].items():
+            print(f"  - {dim:24s}: {sc}/100")
+        if audit["discrepancies"]:
+            print("  Discrepancies to fix before installing Skill:")
+            for d in audit["discrepancies"]:
+                print(f"    * {d}")
+        if audit["skill_installed"]:
+            print(f"  [OK] Proof passed — Skill unlocked & installed: {audit['installed_skill_path']}")
+    return 0 if audit["passed"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="video-dna",
@@ -357,11 +454,34 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--static-video", action="store_true", help="Disable Agentic Video Understanding and use static FPS sampling")
     pa.add_argument("--offline", action="store_true", help="Run local pixel/lighting/motion/audio forensics without Gemini API calls")
     pa.add_argument("--max-shots", type=int, default=12, help="Max shots to send for Gemini 4 per-shot deep dive")
+    pa.add_argument("--search-github", action="store_true", help="Live-search GitHub for top open-source 2D/3D/camera/blur/sourcing repos matching this video")
     pa.add_argument("--install-skill", action="store_true", help="Auto-install generated Style Vault SKILL.md into Antigravity")
     pa.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills")
     pa.add_argument("--json", action="store_true", help="Print structured JSON output")
     _add_personalization_flags(pa)
     pa.set_defaults(func=_cmd_analyze)
+
+    pr = sub.add_parser("recommend-repos", help="Recommend & live-search best open-source GitHub repos for real-footage sourcing and 2D/3D animation")
+    pr.add_argument("vault", nargs="?", help="Optional Style Vault directory to match capabilities against")
+    pr.add_argument("--search-github", action="store_true", help="Run live GitHub repository search for detected capabilities")
+    pr.add_argument("--query", help="Custom GitHub capability query (e.g. 'three.js smooth camera orbit')")
+    pr.add_argument("--limit", type=int, default=5, help="Max live GitHub results per query")
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(func=_cmd_recommend_repos)
+
+    ppr = sub.add_parser("proof-check", help="Run 10s frame-by-frame Proof-of-Fidelity Gate BEFORE locking/installing the Style Skill")
+    ppr.add_argument("vault", help="Path to Style Vault directory")
+    ppr.add_argument("--proof-video", help="Path to your 10s different-topic test video built in this vault's style")
+    ppr.add_argument("--simulate-proof", action="store_true", help="Auto-build a 10s different-topic proof video applying all vault artifacts & audit it")
+    ppr.add_argument("--topic", default="Coffee Roasting Craft", help="Different topic used for the 10s proof test")
+    ppr.add_argument("--duration", type=float, default=10.0, help="Proof video duration in seconds (default: 10s)")
+    ppr.add_argument("--min-score", type=float, default=75.0, help="Minimum 0-100 fidelity score required to pass & unlock Skill")
+    ppr.add_argument("--vlm", action="store_true", help="Also run Gemini 4 Carbon side-by-side frame critic")
+    ppr.add_argument("--tier", choices=["ultra", "balanced", "fast", "free"], default="balanced")
+    ppr.add_argument("--install-skill-on-pass", action="store_true", help="Install SKILL.md into Antigravity ONLY if Proof Gate passes")
+    ppr.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills on pass")
+    ppr.add_argument("--json", action="store_true")
+    ppr.set_defaults(func=_cmd_proof_check)
 
     pp = sub.add_parser("personalize", help="Layer personal color/characteristic tweaks onto an existing Style Vault (or reset to exact)")
     pp.add_argument("vault", help="Path to existing Style Vault directory")
