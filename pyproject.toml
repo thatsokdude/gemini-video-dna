@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gemini-video-dna"
+version = "1.0.0"
+description = "Gemini 4-native Video Reverse-Engineering & Director Style-Cloning Engine: extract pixel-level color LUTs, 3D lighting rigs, camera physics, editing rhythm, audio DNA, and auto-generate reusable Style Vaults + Antigravity Skills to create new videos in the exact same style."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "thatsokdude" },
+]
+keywords = [
+  "gemini-4",
+  "video-reverse-engineering",
+  "style-transfer",
+  "cinematography",
+  "lut",
+  "antigravity-skill",
+  "ai-video",
+  "gemini-omni",
+  "filmmaking",
+  "video-analysis",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "google-genai>=3.4.0",
+  "numpy>=1.24,<3",
+  "opencv-python-headless>=4.8,<5",
+  "Pillow>=10.0",
+  "PyYAML>=6.0",
+  "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "jsonschema>=4.20",
+]
+
+[project.scripts]
+video-dna = "video_dna.cli:main"
+gemini-video-dna = "video_dna.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/thatsokdude/gemini-video-dna"
+Repository = "https://github.com/thatsokdude/gemini-video-dna"
+Issues = "https://github.com/thatsokdude/gemini-video-dna/issues"
+
+[tool.setuptools.packages.find]
+include = ["video_dna*"]
+
+[tool.setuptools.package-data]
+video_dna = ["templates/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"

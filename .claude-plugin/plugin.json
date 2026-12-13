@@ -1,0 +1,21 @@
+{
+  "name": "gemini-video-dna",
+  "version": "1.0.0",
+  "description": "Gemini 4-native Video Reverse-Engineering & Director Style-Cloning Engine: extract pixel-level 3D LUTs, 3D lighting rigs, camera physics, audio DNA, and auto-generate reusable Style Vaults + Antigravity Skills.",
+  "author": {
+    "name": "thatsokdude"
+  },
+  "homepage": "https://github.com/thatsokdude/gemini-video-dna",
+  "repository": "https://github.com/thatsokdude/gemini-video-dna",
+  "license": "MIT",
+  "keywords": [
+    "gemini-4",
+    "video-reverse-engineering",
+    "style-cloning",
+    "lut",
+    "cinematography",
+    "antigravity",
+    "gemini-omni"
+  ],
+  "skills": "./skills/"
+}
