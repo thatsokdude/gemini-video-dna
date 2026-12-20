@@ -72,35 +72,91 @@ def run_doctor(*, live_ping: bool = False) -> dict[str, Any]:
     except Exception as exc:
         _add("google-genai(Gemini4)", False, str(exc))
 
-    # 5. API Key configuration (non-critical if user runs --offline)
-    has_key = is_configured()
+    # 5. Universal Multimodal AI Provider Credentials (non-critical if user runs --offline)
+    from .models import ANTHROPIC_MODELS, OPENAI_MODELS
+    from .providers import create_multimodal_client, detect_configured_providers
+
+    prov_status = detect_configured_providers()
+    has_key = prov_status["gemini"]
     _add(
         "GEMINI_API_KEY",
         has_key,
         "configured (ready for Gemini 4 Carbon/Neon/Hydrogen & Gemini Omni)"
         if has_key
-        else "not set (offline forensics works; set GEMINI_API_KEY for full Gemini 4 mode)",
+        else "not set (optional if using OpenAI GPT-6.3 Astra, Claude 5.5, or --offline)",
+        critical=False,
+    )
+    _add(
+        "OPENAI_API_KEY",
+        prov_status["openai"],
+        "configured (ready for GPT-6.3 Astra native video_read + input_audio)"
+        if prov_status["openai"]
+        else "not set (set OPENAI_API_KEY to enable GPT-6.3 Astra)",
+        critical=False,
+    )
+    _add(
+        "ANTHROPIC_API_KEY",
+        prov_status["anthropic"],
+        "configured (ready for Claude Opus/Sonnet/Haiku 5.5)"
+        if prov_status["anthropic"]
+        else "not set (set ANTHROPIC_API_KEY to enable Claude 5.5)",
+        critical=False,
+    )
+    _add(
+        "OPENAI_COMPAT_BASE_URL",
+        prov_status["openai-compatible"],
+        "configured (OpenRouter / Qwen3-VL / Ollama / vLLM / custom endpoint)"
+        if prov_status["openai-compatible"]
+        else "not set (optional custom multimodal endpoint)",
         critical=False,
     )
 
-    # 6. Optional live Gemini 4 API ping
+    # 6. Optional live multimodal API ping across all configured providers
     if live_ping:
-        if not has_key:
-            _add("gemini4_live_ping", False, "skipped: GEMINI_API_KEY not set")
-        else:
+        any_pinged = False
+        if prov_status["gemini"]:
+            any_pinged = True
             try:
                 ping = Gemini4Client().ping_model("gemini-4-hydrogen")
                 _add("gemini4_live_ping", True, f"{ping['model']} replied {ping['reply']!r} in {ping['latency_ms']} ms")
             except Exception as exc:
                 _add("gemini4_live_ping", False, str(exc))
+        if prov_status["openai"]:
+            any_pinged = True
+            try:
+                _, cli = create_multimodal_client("openai")
+                ping = cli.ping_model("gpt-6.3-astra")
+                _add("openai_astra_live_ping", True, f"{ping['model']} replied {ping['reply']!r} in {ping['latency_ms']} ms")
+            except Exception as exc:
+                _add("openai_astra_live_ping", False, str(exc))
+        if prov_status["anthropic"]:
+            any_pinged = True
+            try:
+                _, cli = create_multimodal_client("anthropic")
+                ping = cli.ping_model("claude-haiku-5-5")
+                _add("anthropic_live_ping", True, f"{ping['model']} replied {ping['reply']!r} in {ping['latency_ms']} ms")
+            except Exception as exc:
+                _add("anthropic_live_ping", False, str(exc))
+        if not any_pinged:
+            _add("multimodal_live_ping", False, "skipped: no provider API key configured")
 
-    # 7. Antigravity Skill discovery check
-    workspace_skill = Path.cwd() / ".agents" / "skills" / "gemini-video-dna" / "SKILL.md"
-    global_skill = Path.home() / ".gemini" / "config" / "skills" / "gemini-video-dna" / "SKILL.md"
+    # 7. Multi-Agent Skill Discovery Check (Antigravity, Codex, Claude Code, OpenCode, Cursor)
+    agent_checks = {
+        "antigravity": (Path.cwd() / ".agents" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+        or (Path.home() / ".gemini" / "config" / "skills" / "gemini-video-dna" / "SKILL.md").is_file(),
+        "codex": (Path.cwd() / ".agents" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+        or (Path.home() / ".codex" / "skills" / "gemini-video-dna" / "SKILL.md").is_file(),
+        "claude": (Path.cwd() / ".claude" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+        or (Path.home() / ".claude" / "skills" / "gemini-video-dna" / "SKILL.md").is_file(),
+        "opencode": (Path.cwd() / ".opencode" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+        or (Path.home() / ".config" / "opencode" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+        or (Path.cwd() / ".agents" / "skills" / "gemini-video-dna" / "SKILL.md").is_file(),
+        "cursor": (Path.cwd() / ".cursor" / "rules" / "gemini-video-dna.mdc").is_file(),
+    }
     _add(
-        "antigravity_skill",
-        workspace_skill.is_file() or global_skill.is_file(),
-        f"workspace={workspace_skill.is_file()}, global={global_skill.is_file()}",
+        "agent_skills",
+        any(agent_checks.values()),
+        ", ".join(f"{k}={v}" for k, v in agent_checks.items()),
         critical=False,
     )
 
@@ -108,7 +164,11 @@ def run_doctor(*, live_ping: bool = False) -> dict[str, Any]:
     return {
         "healthy": all_critical_ok,
         "supported_gemini4_models": list(GEMINI4_MODELS.keys()),
+        "supported_openai_models": list(OPENAI_MODELS.keys()),
+        "supported_anthropic_models": list(ANTHROPIC_MODELS.keys()),
         "supported_video_gen_model": GEMINI_OMNI_MODEL,
+        "configured_providers": prov_status,
+        "installed_agents": agent_checks,
         "checks": checks,
     }
 
@@ -139,6 +199,10 @@ REQUIRED_VAULT_FILES = (
     "prompts/new_topic_director.md",
     "prompts/gemini_omni_prompts.json",
     "prompts/ffmpeg_grade_chain.sh",
+    "nle/timeline.edl",
+    "nle/timeline.fcpxml",
+    "nle/davinci_resolve_recipe.json",
+    "nle/remotion_style.ts",
 )
 
 

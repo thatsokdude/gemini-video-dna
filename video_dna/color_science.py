@@ -294,9 +294,9 @@ def analyze_color_science(
 
         curves.append([float(np.percentile(luma, p)) for p in tone_percentiles])
 
-        # Relaxed chroma gate (< 45) captures true teal-orange grades while ignoring neon billboards
+        # Wide chroma gate (< 75) captures bold teal-orange & neon cyberpunk split-toning accurately
         chroma = np.hypot(a_ch, b_ch)
-        soft_neutral = chroma < 45.0
+        soft_neutral = chroma < 75.0
         lo_cut, hi_cut = float(np.percentile(L, 28)), float(np.percentile(L, 72))
         sh_mask = (L <= max(32.0, lo_cut)) & (L > 2.0) & soft_neutral
         if sh_mask.sum() < 40:
@@ -395,6 +395,9 @@ def analyze_color_science(
         "active_frame": crop_info,
         "mean_lab": {"L": mean_l, "a": mean_a, "b": mean_b},
         "std_lab": {"L": std_l, "a": std_a, "b": std_b},
+        "shadow_lab": {"L": round(max(5.0, black_point + 12.0), 2), "a": shadow_a, "b": shadow_b},
+        "midtone_lab": {"L": mean_l, "a": mid_a, "b": mid_b},
+        "highlight_lab": {"L": round(min(96.0, white_point - 8.0), 2), "a": highlight_a, "b": highlight_b},
         "split_toning": {
             "shadow_a_green_magenta": shadow_a,
             "shadow_b_cool_warm": shadow_b,
@@ -419,7 +422,7 @@ def analyze_color_science(
 
 
 def export_cube_lut(color_dna: dict[str, Any], out_path: str | Path, *, size: int = 33, title: str = "GeminiVideoDNA") -> Path:
-    """Generate a vectorized, perceptual CIE LAB + PCHIP tone-curve + zone-split 33x33x33 .cube 3D LUT.
+    """Generate a vectorized, perceptual CIE LAB + PCHIP tone-curve + 3-zone split-tone 33x33x33 .cube 3D LUT.
 
     Accurately transfers the reference video's luminance curve, black floor, highlight roll-off,
     Reinhard LAB chromatic balance, shadow/midtone/highlight split-toning, and saturation onto
@@ -447,31 +450,31 @@ def export_cube_lut(color_dna: dict[str, Any], out_path: str | Path, *, size: in
     std_lab = color_dna.get("std_lab") or {"L": 22.0, "a": 10.0, "b": 10.0}
 
     if len(pcts) >= 5 and len(pcts) == len(vals):
-        # Anchor endpoints at black floor and white ceiling
-        black_l = float(np.clip(color_dna.get("black_point_l", 3.0), 0.0, 45.0))
-        white_l = float(np.clip(color_dna.get("white_point_l", 97.0), 60.0, 100.0))
+        # Anchor endpoints faithfully (supports moody low-key AND airy high-key 2D motion palettes)
+        black_l = float(np.clip(color_dna.get("black_point_l", 3.0), 0.0, 75.0))
+        white_l = float(np.clip(color_dna.get("white_point_l", 97.0), 55.0, 100.0))
         xs = np.array([0.0] + [float(p) for p in pcts] + [100.0], dtype=np.float32)
-        ys = np.array([black_l * 0.85] + [float(v) * 100.0 for v in vals] + [max(white_l, float(vals[-1]) * 100.0)], dtype=np.float32)
+        ys = np.array([black_l * 0.92] + [float(v) * 100.0 for v in vals] + [max(white_l, float(vals[-1]) * 100.0)], dtype=np.float32)
         ys = np.maximum.accumulate(np.clip(ys, 0.0, 100.0))
         uniq_x, uniq_idx = np.unique(xs, return_index=True)
         spline = PchipInterpolator(uniq_x, ys[uniq_idx])
         L_curve = np.clip(spline(L), 0.0, 100.0)
-        L_reinhard = np.clip((L - 50.0) * float(np.clip(std_lab.get("L", 22.0) / 24.0, 0.65, 1.35)) + float(mean_lab.get("L", 50.0)), 0.0, 100.0)
-        L_new = 0.65 * L_curve + 0.35 * L_reinhard
+        L_reinhard = np.clip((L - 50.0) * float(np.clip(std_lab.get("L", 22.0) / 22.0, 0.55, 1.40)) + float(mean_lab.get("L", 50.0)), 0.0, 100.0)
+        L_new = 0.72 * L_curve + 0.28 * L_reinhard
     else:
-        L_new = np.clip((L - 50.0) * float(np.clip(std_lab.get("L", 22.0) / 24.0, 0.65, 1.35)) + float(mean_lab.get("L", 50.0)), 0.0, 100.0)
+        L_new = np.clip((L - 50.0) * float(np.clip(std_lab.get("L", 22.0) / 22.0, 0.55, 1.40)) + float(mean_lab.get("L", 50.0)), 0.0, 100.0)
         black_pt = float(color_dna.get("black_point_l", 3.0))
         if black_pt > 6.0:
-            floor = min(35.0, black_pt * 0.78)
+            floor = min(55.0, black_pt * 0.88)
             L_new = floor + (L_new / 100.0) * (100.0 - floor)
 
-    # 3. Chromatic LAB transfer + Zone-weighted Shadow/Midtone/Highlight split-toning
+    # 3. Chromatic LAB transfer + Smooth 3-Zone Shadow/Midtone/Highlight Split-Toning
     sat_target = float(color_dna.get("saturation_mean", 0.30))
     if sat_target < 0.07:
         chroma_scale = 0.04
     else:
         ref_chroma_std = math.hypot(float(std_lab.get("a", 12.0)), float(std_lab.get("b", 12.0)))
-        chroma_scale = float(np.clip((sat_target / 0.34) * 0.65 + (ref_chroma_std / 24.0) * 0.35, 0.45, 1.45))
+        chroma_scale = float(np.clip((sat_target / 0.30) * 0.72 + (ref_chroma_std / 24.0) * 0.28, 0.40, 1.65))
 
     a_new = a * chroma_scale
     b_new = b * chroma_scale
@@ -484,18 +487,35 @@ def export_cube_lut(color_dna: dict[str, Any], out_path: str | Path, *, size: in
     hi_a = float(split.get("highlight_a_green_magenta", 0.0))
     hi_b = float(split.get("highlight_b_cool_warm", 0.0))
 
-    # Smooth tonal zone weights on normalized L in [0, 1]
-    ln = np.clip(L / 100.0, 0.0, 1.0)
-    w_sh = np.clip(1.0 - ln * 2.4, 0.0, 1.0)
-    w_hi = np.clip((ln - 0.56) / 0.44, 0.0, 1.0)
+    # Smooth 3-zone tonal weights anchored to the REFERENCE video's measured shadow/highlight quantiles!
+    # Matches analyze_color_science's shadow/midtone/highlight boundaries even when shadows are lifted.
+    ln = np.clip(L_new / 100.0, 0.0, 1.0)
+    if len(vals) >= 9:
+        lo_q = float(np.clip(vals[3], 0.22, 0.48))   # ~20th percentile of reference luminance
+        hi_q = float(np.clip(vals[7], 0.54, 0.84))   # ~80th percentile of reference luminance
+    else:
+        lo_q, hi_q = 0.34, 0.66
+    mid_q = 0.5 * (lo_q + hi_q)
+    w_sh = np.clip((mid_q - ln) / max(0.12, mid_q - lo_q), 0.0, 1.0)
+    w_hi = np.clip((ln - mid_q) / max(0.12, hi_q - mid_q), 0.0, 1.0)
     w_md = np.clip(1.0 - w_sh - w_hi, 0.0, 1.0)
+    w_sum = np.maximum(1e-6, w_sh + w_md + w_hi)
+    w_sh, w_md, w_hi = w_sh / w_sum, w_md / w_sum, w_hi / w_sum
 
-    # Safe non-negative sin() before fractional power avoids NaN at pure white (ln=1.0)
-    chroma_env = np.clip(np.maximum(0.0, np.sin(ln * math.pi)) ** 0.55, 0.12, 1.0)
-    a_shift = (w_sh * sh_a + w_md * md_a + w_hi * hi_a) * 0.55 * chroma_env
-    b_shift = (w_sh * sh_b + w_md * md_b + w_hi * hi_b) * 0.55 * chroma_env
+    # Smooth plateau across [L=6..94] tapering gently only at extreme pure black/white tips
+    chroma_env = np.clip(np.maximum(0.0, np.sin(ln * math.pi)) ** 0.22, 0.25, 1.0)
+    zone_a = w_sh * sh_a + w_md * md_a + w_hi * hi_a
+    zone_b = w_sh * sh_b + w_md * md_b + w_hi * hi_b
+    # Preserve pure 3-zone split-toning when teal-orange/split is active; gently stabilize otherwise
+    is_split = bool(split.get("is_teal_orange_split")) or abs(hi_b - sh_b) > 10.0
+    if is_split:
+        a_shift = zone_a * 0.92 * chroma_env
+        b_shift = zone_b * 0.92 * chroma_env
+    else:
+        a_shift = (0.72 * zone_a + 0.28 * float(mean_lab.get("a", 0.0))) * 0.86 * chroma_env
+        b_shift = (0.72 * zone_b + 0.28 * float(mean_lab.get("b", 0.0))) * 0.86 * chroma_env
 
-    # Apply any explicit 3-way RGB wheel personalization shifts (e.g. from StyleOverrides)
+    # Apply any explicit 3-way RGB wheel shifts (subtle weight prevents double-counting LAB split-tone while preserving Kelvin personalization)
     wheels = color_dna.get("three_way_wheels_rgb") or {}
     lift = np.array(wheels.get("lift_shadows") or [0.0, 0.0, 0.0], dtype=np.float32)
     gamma_w = np.array(wheels.get("gamma_midtones") or [0.0, 0.0, 0.0], dtype=np.float32)
@@ -512,13 +532,12 @@ def export_cube_lut(color_dna: dict[str, Any], out_path: str | Path, *, size: in
 
     rgb_out = cv2.cvtColor(lab_out, cv2.COLOR_LAB2RGB).reshape(-1, 3)
 
-    # Blend subtle 3-way RGB offsets (preserves StyleOverrides Kelvin shifts cleanly!)
     rgb_offset = w_sh[:, None] * lift[None, :] + w_md[:, None] * gamma_w[None, :] + w_hi[:, None] * gain[None, :]
-    rgb_out = np.clip(rgb_out + np.clip(rgb_offset * 0.35, -0.14, 0.14), 0.0, 1.0)
+    rgb_out = np.clip(rgb_out + np.clip(rgb_offset * 0.14, -0.10, 0.10), 0.0, 1.0)
 
     header = [
         f'TITLE "{title}"',
-        "# Generated by gemini-video-dna (Perceptual LAB + PCHIP Tone-Curve 3D LUT Engine)",
+        "# Generated by gemini-video-dna v2.0 (3-Zone Split-Tone CIE LAB + PCHIP 3D LUT Engine)",
         f"LUT_3D_SIZE {size}",
         "DOMAIN_MIN 0.0 0.0 0.0",
         "DOMAIN_MAX 1.0 1.0 1.0",
@@ -535,7 +554,7 @@ def build_ffmpeg_grade_filter(
     *,
     flat_vector_ratio: float = 0.0,
 ) -> str:
-    """Build an FFmpeg -vf filtergraph applying the extracted 3D LUT + calibrated grain + symmetric vignette."""
+    """Build an FFmpeg -vf filtergraph applying the 3D LUT + calibrated grain + symmetric vignette + Output Blanking."""
     parts = [f"lut3d=file='{lut_rel_path}':interp=trilinear"]
     optics = color_dna.get("optics_texture") or {}
     grain = float(optics.get("grain_sigma", 0.0))
@@ -547,6 +566,25 @@ def build_ffmpeg_grade_filter(
     if vig >= 0.14:
         angle = round(float(np.clip(vig * 0.95, 0.22, 0.55)), 3)
         parts.append(f"vignette=angle={angle}")
+
+    # Post-grade Hollywood Output Blanking: re-matte pure black letterbox/pillarbox bars AFTER LUT & grain
+    af = color_dna.get("active_frame") or {}
+    if af.get("has_bars") and af.get("container_size"):
+        cw, ch = af["container_size"]
+        if cw and ch:
+            top_f = float(af.get("top_bar_px", 0)) / float(ch)
+            bot_f = float(af.get("bottom_bar_px", 0)) / float(ch)
+            left_f = float(af.get("left_bar_px", 0)) / float(cw)
+            right_f = float(af.get("right_bar_px", 0)) / float(cw)
+            if top_f >= 0.04:
+                parts.append(f"drawbox=x=0:y=0:w=iw:h=round(ih*{top_f:.4f}):color=black:t=fill")
+            if bot_f >= 0.04:
+                parts.append(f"drawbox=x=0:y=ih-round(ih*{bot_f:.4f}):w=iw:h=round(ih*{bot_f:.4f}):color=black:t=fill")
+            if left_f >= 0.04:
+                parts.append(f"drawbox=x=0:y=0:w=round(iw*{left_f:.4f}):h=ih:color=black:t=fill")
+            if right_f >= 0.04:
+                parts.append(f"drawbox=x=iw-round(iw*{right_f:.4f}):y=0:w=round(iw*{right_f:.4f}):h=ih:color=black:t=fill")
+
     return ",".join(parts)
 
 

@@ -22,9 +22,34 @@ from .prompts import (
     SYNTHESIS_BIBLE_PROMPT,
     SYSTEM_INSTRUCTION_FORENSICS,
 )
+from .providers import create_multimodal_client, resolve_provider
 from .shots import detect_shots, extract_shot_keyframes, render_master_storyboard
 from .typography import detect_caption_and_overlay_dna
 from .vault import build_style_vault, install_vault_skill, slugify
+
+
+def _resolve_active_client(
+    *,
+    provider: str = "auto",
+    offline: bool = False,
+    base_url: str | None = None,
+    local_video_read: bool = False,
+) -> tuple[str | None, Any | None]:
+    """Resolve and construct the active multimodal client (Gemini 4, GPT-6.3 Astra, Claude 5.5, or OpenAI-compatible)."""
+    if offline:
+        return None, None
+    req = (provider or "auto").strip().lower()
+    # Preserve direct Gemini4Client hook when Gemini is chosen or auto-selected
+    if req == "gemini" or (req == "auto" and is_configured()):
+        if is_configured():
+            return "gemini", Gemini4Client()
+        return None, None
+    resolved = resolve_provider(req)
+    if not resolved and req == "openai-compatible" and base_url:
+        resolved = "openai-compatible"
+    if not resolved:
+        return None, None
+    return create_multimodal_client(resolved, base_url=base_url, local_video_read=local_video_read)
 
 
 def _offline_director_fallback(
@@ -55,8 +80,8 @@ def _offline_director_fallback(
         ),
         "style_summary": (
             "Extracted via local pixel, optical-flow, lighting, and audio forensics. "
-            "Set GEMINI_API_KEY and re-run without --offline to enrich with Gemini 4 Agentic Video Understanding, "
-            "per-shot cinematography prompts, transcript/SFX mapping, and Director Bible synthesis."
+            "Set GEMINI_API_KEY (Gemini 4), OPENAI_API_KEY (GPT-6.3 Astra), ANTHROPIC_API_KEY (Claude 5.5), "
+            "or OPENAI_COMPAT_BASE_URL and re-run without --offline to enrich with native multimodal video/audio reasoning."
         ),
         "director_persona": f"Precision technical director maintaining exact {style_slug} color, lighting, motion, and pacing metrics.",
         "production_verdict": {
@@ -68,7 +93,7 @@ def _offline_director_fallback(
                 f"parallax_score={motion_summary.get('median_parallax_score')}",
                 *(meta.get("aigc_signals") or ["no_container_aigc_tags"]),
             ],
-            "likely_toolchain": ["Run with GEMINI_API_KEY for Gemini 4 visual verification"],
+            "likely_toolchain": ["Set GEMINI_API_KEY, OPENAI_API_KEY (GPT-6.3 Astra), or ANTHROPIC_API_KEY for multimodal visual verification"],
         },
         "signature_pillars": [
             {
@@ -111,6 +136,10 @@ def analyze_video(
     output_dir: str | Path | None = None,
     style_name: str | None = None,
     tier: str = "balanced",
+    provider: str = "auto",
+    model_override: str | None = None,
+    base_url: str | None = None,
+    local_video_read: bool = False,
     use_agentic_video: bool = True,
     offline: bool = False,
     max_gemini_shots: int = 12,
@@ -181,18 +210,38 @@ def analyze_video(
     except OSError:
         pass
 
-    # 6. Gemini 4 Multi-Tier Multimodal Intelligence
-    routing = get_tier_routing(tier)
-    use_gemini4 = (not offline) and is_configured()
+    # 6. Universal Multimodal Intelligence (Gemini 4 / OpenAI GPT-6.3 Astra / Claude 5.5 / OpenAI-Compatible)
+    active_provider, ai_client = _resolve_active_client(
+        provider=provider,
+        offline=offline,
+        base_url=base_url,
+        local_video_read=local_video_read,
+    )
+    use_ai = ai_client is not None and active_provider is not None
+    routing = get_tier_routing(tier, provider=active_provider or "gemini", model_override=model_override)
+
+    if use_ai:
+        if active_provider == "gemini":
+            mode_label = "gemini4_agentic" if use_agentic_video else "gemini4_static"
+        elif active_provider == "openai":
+            mode_label = "openai_gpt63_astra" if "astra" in routing.global_pass_model.lower() else "openai_multimodal"
+        elif active_provider == "anthropic":
+            mode_label = "anthropic_claude55"
+        else:
+            mode_label = "openai_compatible_multimodal"
+    else:
+        mode_label = "offline_forensics"
+
     gemini4_info: dict[str, Any] = {
-        "mode": "gemini4_agentic" if (use_gemini4 and use_agentic_video) else ("gemini4_static" if use_gemini4 else "offline_forensics"),
-        "tier": routing.name if use_gemini4 else "offline",
+        "provider": active_provider or "offline",
+        "mode": mode_label,
+        "tier": routing.name if use_ai else "offline",
         "models_used": [],
         "errors": [],
     }
 
-    if use_gemini4:
-        g4 = Gemini4Client()
+    if use_ai:
+        g4 = ai_client
         telemetry_summary = {
             "media": {k: meta[k] for k in ("duration_s", "width", "height", "aspect_ratio", "fps", "aigc_signals")},
             "color_science": {k: color_dna[k] for k in ("grade_archetype", "estimated_kelvin", "saturation_mean", "contrast_std", "black_point_l", "optics_texture")},
@@ -202,7 +251,7 @@ def analyze_video(
             "audio_dna": {k: audio_dna.get(k) for k in ("has_audio", "loudness", "bpm_estimate", "beat_sync", "spectral_profile")},
         }
 
-        # Pass 1: Global Director & Audio-Visual Pass (Agentic Video Understanding)
+        # Pass 1: Global Director & Audio-Visual Pass (Agentic Video Understanding / GPT-6.3 Astra video_read)
         global_pass: dict[str, Any] = {}
         try:
             global_media = [
@@ -505,6 +554,9 @@ def direct_new_video(
     notes: str = "",
     output_dir: str | Path | None = None,
     tier: str = "balanced",
+    provider: str = "auto",
+    model_override: str | None = None,
+    base_url: str | None = None,
     offline: bool = False,
 ) -> dict[str, Any]:
     """Read an entire Style Vault folder and direct a brand-new video on a new topic in that exact style."""
@@ -545,15 +597,15 @@ def direct_new_video(
         "audio_dna": audio_dna,
     }
 
-    if (not offline) and is_configured():
-        routing = get_tier_routing(tier)
-        g4 = Gemini4Client()
+    active_provider, ai_client = _resolve_active_client(provider=provider, offline=offline, base_url=base_url)
+    if ai_client is not None and active_provider is not None:
+        routing = get_tier_routing(tier, provider=active_provider, model_override=model_override)
         hero_imgs = sorted((vault / "refs" / "keyframes").glob("shot_*_hero.jpg"))[:6]
         attachments = [
             MediaAttachment(path=p, mime_type="image/jpeg", resolution=routing.strip_resolution)
             for p in hero_imgs
         ]
-        plan = g4.generate_json(
+        plan = ai_client.generate_json(
             model=routing.director_model,
             prompt=NEW_TOPIC_DIRECTOR_PROMPT.format(
                 style_vault_json=json.dumps(vault_bundle, indent=2)[:32000],
@@ -568,6 +620,8 @@ def direct_new_video(
             thinking_level=routing.director_thinking,
             max_output_tokens=24576,
         )
+        plan.setdefault("directed_by_provider", active_provider)
+        plan.setdefault("directed_by_model", routing.director_model)
     else:
         # Offline deterministic blueprint generator respecting exact vault rhythm, lighting, and color DNA
         med_shot = max(1.0, float(rhythm.get("median_shot_length_s") or 2.5))

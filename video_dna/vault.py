@@ -697,6 +697,22 @@ def build_style_vault(
         personalization=pers,
         toolchain_repos=toolchain_repos,
     )
+    from .nle_export import build_nle_export_pack
+
+    build_nle_export_pack(
+        vault_dir=vault,
+        style_slug=style_slug,
+        codename=codename,
+        meta=meta,
+        color_dna=color_dna_enriched,
+        lighting_dna=lighting_dna,
+        motion_summary=motion_summary,
+        rhythm_metrics=rhythm_metrics,
+        typography=typography,
+        audio_dna=audio_dna,
+        shots=shots,
+    )
+
     render_html_report(
         style_slug=style_slug,
         meta=meta,
@@ -740,8 +756,104 @@ def build_style_vault(
     return manifest
 
 
-def install_vault_skill(vault_dir: str | Path, *, target_root: Path | None = None, global_install: bool = False) -> Path:
-    """Install a Style Vault's auto-generated SKILL.md into Antigravity's skills discovery path."""
+SUPPORTED_AGENTS = ("antigravity", "codex", "claude", "opencode", "cursor")
+
+
+def _agent_skill_roots(agent: str, *, global_install: bool = False, cwd: Path | None = None) -> list[tuple[str, Path]]:
+    """Map an AI coding agent name to its canonical skill discovery directory (or Cursor rules dir)."""
+    base_cwd = cwd or Path.cwd()
+    home = Path.home()
+    key = (agent or "antigravity").strip().lower()
+    targets = list(SUPPORTED_AGENTS) if key == "all" else [key]
+    roots: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    for a in targets:
+        if a == "antigravity":
+            p = (home / ".gemini" / "config" / "skills") if global_install else (base_cwd / ".agents" / "skills")
+        elif a == "codex":
+            p = (home / ".codex" / "skills") if global_install else (base_cwd / ".agents" / "skills")
+        elif a == "claude":
+            p = (home / ".claude" / "skills") if global_install else (base_cwd / ".claude" / "skills")
+        elif a == "opencode":
+            p = (home / ".config" / "opencode" / "skills") if global_install else (base_cwd / ".opencode" / "skills")
+        elif a == "cursor":
+            p = (home / ".cursor" / "rules") if global_install else (base_cwd / ".cursor" / "rules")
+        else:
+            raise ValueError(f"Unknown agent {a!r}. Choose from: {', '.join(SUPPORTED_AGENTS)}, or 'all'.")
+        if p not in seen:
+            seen.add(p)
+            roots.append((a, p))
+    return roots
+
+
+def _write_cursor_mdc(skill_md: Path, dest_mdc: Path, *, rule_title: str) -> Path:
+    body = skill_md.read_text(encoding="utf-8")
+    # Strip existing YAML frontmatter so Cursor .mdc has its own clean frontmatter
+    if body.startswith("---\n"):
+        parts = body.split("---\n", 2)
+        if len(parts) == 3:
+            body = parts[2].lstrip()
+    mdc = (
+        "---\n"
+        f"description: {rule_title}\n"
+        "globs:\n"
+        "alwaysApply: false\n"
+        "---\n\n"
+        + body
+    )
+    dest_mdc.parent.mkdir(parents=True, exist_ok=True)
+    dest_mdc.write_text(mdc, encoding="utf-8")
+    return dest_mdc
+
+
+def install_core_skill(
+    *,
+    agent: str = "antigravity",
+    global_install: bool = False,
+    target_root: Path | None = None,
+    cwd: Path | None = None,
+) -> list[Path]:
+    """Install the core gemini-video-dna skill for Antigravity, Codex, Claude Code, OpenCode, Cursor, or all."""
+    repo_root = Path(__file__).resolve().parent.parent
+    src_dir = repo_root / "skills" / "gemini-video-dna"
+    src_skill = src_dir / "SKILL.md"
+    if not src_skill.is_file():
+        raise FileNotFoundError(f"Core skill directory not found at {src_dir}")
+
+    if target_root is not None:
+        roots = [(agent, Path(target_root))]
+    else:
+        roots = _agent_skill_roots(agent, global_install=global_install, cwd=cwd)
+
+    installed: list[Path] = []
+    for a_name, root in roots:
+        if a_name == "cursor":
+            installed.append(
+                _write_cursor_mdc(
+                    src_skill,
+                    root / "gemini-video-dna.mdc",
+                    rule_title="Universal Multimodal Video Reverse-Engineering & Director Style-Cloning Engine (Gemini 4, GPT-6.3 Astra, Claude 5.5)",
+                )
+            )
+            continue
+        dest_dir = root / "gemini-video-dna"
+        dest_dir.parent.mkdir(parents=True, exist_ok=True)
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        shutil.copytree(src_dir, dest_dir)
+        installed.append(dest_dir / "SKILL.md")
+    return installed
+
+
+def install_vault_skill(
+    vault_dir: str | Path,
+    *,
+    target_root: Path | None = None,
+    global_install: bool = False,
+    agent: str = "antigravity",
+    cwd: Path | None = None,
+) -> Path:
+    """Install a Style Vault's auto-generated SKILL.md into one or all AI coding agent discovery paths."""
     vault = Path(vault_dir).resolve()
     skill_src = vault / "SKILL.md"
     if not skill_src.is_file():
@@ -749,26 +861,41 @@ def install_vault_skill(vault_dir: str | Path, *, target_root: Path | None = Non
 
     manifest_path = vault / "manifest.json"
     slug = vault.name
+    codename = slug
     if manifest_path.is_file():
-        slug = json.loads(manifest_path.read_text(encoding="utf-8")).get("style_slug") or slug
+        mf = json.loads(manifest_path.read_text(encoding="utf-8"))
+        slug = mf.get("style_slug") or slug
+        codename = mf.get("codename") or slug
     skill_dir_name = f"style-{slug}"[:60].rstrip("-")
 
     if target_root is not None:
-        dest_dir = Path(target_root) / skill_dir_name
-    elif global_install:
-        dest_dir = Path.home() / ".gemini" / "config" / "skills" / skill_dir_name
+        roots = [(agent, Path(target_root))]
     else:
-        dest_dir = Path.cwd() / ".agents" / "skills" / skill_dir_name
+        roots = _agent_skill_roots(agent, global_install=global_install, cwd=cwd)
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_skill = dest_dir / "SKILL.md"
-    shutil.copyfile(skill_src, dest_skill)
+    first_dest: Path | None = None
+    for a_name, root in roots:
+        if a_name == "cursor":
+            p = _write_cursor_mdc(
+                skill_src,
+                root / f"{skill_dir_name}.mdc",
+                rule_title=f"Video Style Blueprint: {codename} ({slug})",
+            )
+            if first_dest is None:
+                first_dest = p
+            continue
+        dest_dir = root / skill_dir_name
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_skill = dest_dir / "SKILL.md"
+        shutil.copyfile(skill_src, dest_skill)
+        ref_dir = dest_dir / "references"
+        ref_dir.mkdir(exist_ok=True)
+        for fname in ("STYLE.md",):
+            src = vault / fname
+            if src.is_file():
+                shutil.copyfile(src, ref_dir / fname)
+        if first_dest is None:
+            first_dest = dest_skill
+    assert first_dest is not None
+    return first_dest
 
-    # Copy compact reference summary alongside skill so it stays readable standalone
-    ref_dir = dest_dir / "references"
-    ref_dir.mkdir(exist_ok=True)
-    for fname in ("STYLE.md",):
-        src = vault / fname
-        if src.is_file():
-            shutil.copyfile(src, ref_dir / fname)
-    return dest_skill

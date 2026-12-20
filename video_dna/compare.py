@@ -71,8 +71,13 @@ def compare_style_fidelity(
     *,
     use_vlm: bool = False,
     tier: str = "balanced",
+    provider: str = "auto",
+    model_override: str | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     """Score a candidate video 0-100 against a Style Vault (or reference video) across 5+1 dimensions."""
+    from .providers import create_multimodal_client, resolve_provider
+
     ref_p = Path(reference_vault_or_video).expanduser().resolve()
     cand_p = Path(candidate_video).expanduser().resolve()
     if not cand_p.is_file():
@@ -83,7 +88,7 @@ def compare_style_fidelity(
         ref_dna, ref_heroes = _load_reference_dna(ref_p, tmp_path)
         cand_dna, cand_heroes = _extract_candidate_dna(cand_p, tmp_path / "cand")
 
-        # 1. Color & Optics Match
+        # 1. Color & Optics Match (including 3-zone split-tone shadow/midtone/highlight fidelity)
         rc, cc = ref_dna["color"], cand_dna["color"]
         color_parts = [
             _score_diff(rc.get("estimated_kelvin", 5600) - cc.get("estimated_kelvin", 5600), 1200.0),
@@ -96,6 +101,13 @@ def compare_style_fidelity(
                 4.0,
             ),
         ]
+        # Compare 3-zone LAB split toning when present on both
+        for zone_key in ("shadow_lab", "midtone_lab", "highlight_lab"):
+            rz, cz = rc.get(zone_key), cc.get(zone_key)
+            if isinstance(rz, dict) and isinstance(cz, dict):
+                da = float(rz.get("a", 0.0)) - float(cz.get("a", 0.0))
+                db = float(rz.get("b", 0.0)) - float(cz.get("b", 0.0))
+                color_parts.append(_score_diff(float(np.hypot(da, db)), 20.0))
         color_score = round(float(np.mean(color_parts)), 1)
 
         # 2. Lighting Rig Match
@@ -179,36 +191,47 @@ def compare_style_fidelity(
             1,
         )
 
-        # Optional Pass 5: Gemini 4 Carbon Visual Style Critic
+        # Optional Pass 5: Universal Multimodal Visual Style Critic (Gemini 4 / GPT-6.3 Astra / Claude 5.5)
         vlm_critic: dict[str, Any] | None = None
         final_score = quant_overall
-        if use_vlm and is_configured() and ref_heroes and cand_heroes:
-            routing = get_tier_routing(tier)
-            g4 = Gemini4Client()
-            attachments = [
-                MediaAttachment(path=p, mime_type="image/jpeg", resolution=routing.strip_resolution)
-                for p in ref_heroes[:3] + cand_heroes[:3]
-            ]
-            cmp_payload = {
-                "quantitative_overall": quant_overall,
-                "scores": {
-                    "color": color_score,
-                    "lighting": lighting_score,
-                    "rhythm": rhythm_score,
-                    "motion": motion_score,
-                    "audio": audio_score,
-                },
-                "deltas": deltas,
-            }
-            vlm_critic = g4.generate_json(
-                model=routing.critic_model,
-                prompt=STYLE_CRITIC_PROMPT.format(compare_json=json.dumps(cmp_payload, indent=2)),
-                media=attachments,
-                system_instruction=SYSTEM_INSTRUCTION_FORENSICS,
-                thinking_level=routing.critic_thinking,
-            )
-            if isinstance(vlm_critic.get("visual_style_match_score"), (int, float)):
-                final_score = round(0.60 * quant_overall + 0.40 * float(vlm_critic["visual_style_match_score"]), 1)
+        if use_vlm and ref_heroes and cand_heroes:
+            req = (provider or "auto").strip().lower()
+            active_prov: str | None = None
+            critic_client: Any = None
+            if req == "gemini" or (req == "auto" and is_configured()):
+                if is_configured():
+                    active_prov, critic_client = "gemini", Gemini4Client()
+            else:
+                res_p = resolve_provider(req)
+                if res_p:
+                    active_prov, critic_client = create_multimodal_client(res_p, base_url=base_url)
+
+            if critic_client is not None and active_prov is not None:
+                routing = get_tier_routing(tier, provider=active_prov, model_override=model_override)
+                attachments = [
+                    MediaAttachment(path=p, mime_type="image/jpeg", resolution=routing.strip_resolution)
+                    for p in ref_heroes[:3] + cand_heroes[:3]
+                ]
+                cmp_payload = {
+                    "quantitative_overall": quant_overall,
+                    "scores": {
+                        "color": color_score,
+                        "lighting": lighting_score,
+                        "rhythm": rhythm_score,
+                        "motion": motion_score,
+                        "audio": audio_score,
+                    },
+                    "deltas": deltas,
+                }
+                vlm_critic = critic_client.generate_json(
+                    model=routing.critic_model,
+                    prompt=STYLE_CRITIC_PROMPT.format(compare_json=json.dumps(cmp_payload, indent=2)),
+                    media=attachments,
+                    system_instruction=SYSTEM_INSTRUCTION_FORENSICS,
+                    thinking_level=routing.critic_thinking,
+                )
+                if isinstance(vlm_critic.get("visual_style_match_score"), (int, float)):
+                    final_score = round(0.60 * quant_overall + 0.40 * float(vlm_critic["visual_style_match_score"]), 1)
 
         verdict = (
             "EXACT_STYLE_MATCH"

@@ -115,9 +115,9 @@ def test_gemini4_model_validation_and_thinking_clamping():
     # Deprecated argon & legacy non-Gemini-4 models must be strictly rejected
     with pytest.raises(ValueError, match="deprecated"):
         validate_gemini4_model("gemini-4-argon")
-    with pytest.raises(ValueError, match="exclusively for active Gemini 4"):
+    with pytest.raises(ValueError, match="Active Gemini 4 models"):
         validate_gemini4_model("gemini-2.5-flash")
-    with pytest.raises(ValueError, match="exclusively for active Gemini 4"):
+    with pytest.raises(ValueError, match="Active Gemini 4 models"):
         validate_gemini4_model("gemini-3.7-flash")
 
     # Carbon supports LOW/MEDIUM/HIGH (XHIGH clamps safely to HIGH); Neon/Hydrogen allow XHIGH
@@ -670,6 +670,243 @@ def test_pre_skill_10s_frame_by_frame_proof_gate(tmp_path: Path):
     # 4. CLI proof-check returns exit 1 on failure and exit 0 on pass
     assert cli_main(["proof-check", str(vault), "--proof-video", str(drifted_video), "--min-score", "80"]) == 1
     assert cli_main(["proof-check", str(vault), "--proof-video", str(proof_mp4), "--min-score", "70"]) == 0
+
+
+def test_openai_gpt63_astra_native_video_read_and_client_slicing(tmp_path: Path):
+    """Verify GPT-6.3 Astra native Responses API video_read (server Files API + client local slicing) & input_audio."""
+    from video_dna.gemini4_client import MediaAttachment
+    from video_dna.models import clamp_openai_effort, get_tier_routing
+    from video_dna.providers import OpenAIAstraClient
+
+    routing = get_tier_routing("ultra", provider="openai")
+    assert routing.global_pass_model == "gpt-6.3-astra"
+    assert routing.provider == "openai"
+    assert clamp_openai_effort("gpt-6.3-astra", "XHIGH") == "xhigh"
+    assert clamp_openai_effort("gpt-6.3-astra", "MAX") == "max"
+    assert clamp_openai_effort("gpt-4o", "XHIGH") == "high"
+
+    vid = _synthesize_test_video(tmp_path / "astra_ref.mp4", palette_mode="warm_cinema", shot_durations=(1.2, 1.2))
+    aud = tmp_path / "clip.wav"
+    aud.write_bytes(b"RIFF" + b"\x00" * 64)
+
+    # 1. Server-side video_read via Files API + guaranteed file deletion
+    captured_payloads: list[dict] = []
+    deleted_urls: list[str] = []
+
+    def fake_upload(url, **kwargs):
+        assert url.endswith("/files")
+        assert kwargs["fields"] == {"purpose": "user_data"}
+        return {"id": "file-astra-123"}
+
+    def fake_json(url, *, method="POST", headers=None, payload=None, **kwargs):
+        if method == "DELETE":
+            deleted_urls.append(url)
+            return {"deleted": True}
+        captured_payloads.append(payload)
+        return {
+            "id": "resp_srv_1",
+            "output": [{"type": "video_read_call", "call_id": "c1"}],
+            "output_text": json.dumps({"style_name": "Astra Cinema", "ok": True}),
+        }
+
+    with (
+        patch("video_dna.providers._http_multipart_upload", side_effect=fake_upload),
+        patch("video_dna.providers._http_json_request", side_effect=fake_json),
+    ):
+        cli = OpenAIAstraClient(api_key="sk-test-astra")
+        out = cli.generate_json(
+            model="gpt-6.3-astra",
+            prompt="Analyze style",
+            media=[
+                MediaAttachment(path=vid, mime_type="video/mp4", agentic_video=True),
+                MediaAttachment(path=aud, mime_type="audio/wav"),
+            ],
+            system_instruction="Be forensic.",
+            thinking_level="XHIGH",
+        )
+        assert out["style_name"] == "Astra Cinema"
+        assert out["_provider_meta"]["native_video_mode"] == "server"
+        assert out["_provider_meta"]["reasoning_effort"] == "xhigh"
+        assert out["_provider_meta"]["video_read_steps"] == 1
+        assert any("file-astra-123" in u for u in deleted_urls)
+        req = captured_payloads[0]
+        assert req["tools"] == [{"type": "video_read", "execution": "server"}]
+        assert req["reasoning"] == {"effort": "xhigh"}
+        content_types = [c["type"] for c in req["input"][0]["content"]]
+        assert "input_video_reference" in content_types
+        assert "input_audio" in content_types
+
+    # 2. Client-side local video_read slicing (raw video never uploaded!)
+    client_turns: list[dict] = []
+    turn_idx = {"n": 0}
+
+    def fake_client_turn(url, *, method="POST", headers=None, payload=None, **kwargs):
+        client_turns.append(payload)
+        turn_idx["n"] += 1
+        if turn_idx["n"] == 1:
+            vid_id = payload["input"][0]["content"][0]["video_id"]
+            return {
+                "id": "resp_cli_1",
+                "output": [
+                    {"type": "video_metadata_call", "call_id": "call_m1", "video_id": vid_id},
+                    {
+                        "type": "video_read_call",
+                        "call_id": "call_v1",
+                        "video_id": vid_id,
+                        "start_seconds": 0.0,
+                        "end_seconds": 1.0,
+                        "modalities": ["frames", "audio"],
+                        "frames": {"fps": 2, "size": {"width": 160, "height": 90}},
+                    },
+                ],
+            }
+        return {"id": "resp_cli_2", "output_text": json.dumps({"style_name": "Local Astra", "verified": True})}
+
+    with patch("video_dna.providers._http_json_request", side_effect=fake_client_turn):
+        cli_local = OpenAIAstraClient(api_key="sk-test-astra", local_video_read=True)
+        out2 = cli_local.generate_json(
+            model="gpt-6.3-astra",
+            prompt="Inspect locally",
+            media=[MediaAttachment(path=vid, mime_type="video/mp4", agentic_video=True)],
+            thinking_level="HIGH",
+        )
+        assert out2["style_name"] == "Local Astra"
+        assert out2["_provider_meta"]["native_video_mode"] == "client"
+        assert out2["_provider_meta"]["video_read_steps"] == 2
+        # Verify second turn actually sent base64 JPEG frames and WAV audio sliced locally!
+        tool_out_items = client_turns[1]["input"]
+        types_sent = {it["type"] for it in tool_out_items}
+        assert types_sent == {"video_metadata_call_output", "video_read_call_output"}
+        vr_out = [it for it in tool_out_items if it["type"] == "video_read_call_output"][0]["output"]
+        assert len(vr_out["frames"]) >= 1 and vr_out["frames"][0]["image_url"].startswith("data:image/jpeg;base64,")
+        assert vr_out["audio"]["audio_url"].startswith("data:audio/wav;base64,")
+
+
+def test_anthropic_claude55_openai_compat_and_pipeline_provider_routing(tmp_path: Path):
+    """Verify Anthropic Claude 5.5, OpenAI-Compatible endpoints, and analyze_video(provider='openai') E2E."""
+    from video_dna.gemini4_client import MediaAttachment
+    from video_dna.providers import AnthropicClaudeClient, OpenAICompatClient, ProviderError
+
+    vid = _synthesize_test_video(tmp_path / "mp_ref.mp4", palette_mode="warm_cinema", shot_durations=(1.2, 1.2))
+
+    # 1. Anthropic Claude 5.5 auto-adapts video into base64 frames
+    ant_payloads: list[dict] = []
+
+    def fake_ant(url, *, headers=None, payload=None, **kwargs):
+        ant_payloads.append(payload)
+        assert headers["x-api-key"] == "sk-ant-test"
+        return {"content": [{"type": "text", "text": json.dumps({"style_name": "Claude Cinema"})}]}
+
+    with patch("video_dna.providers._http_json_request", side_effect=fake_ant):
+        acl = AnthropicClaudeClient(api_key="sk-ant-test")
+        res = acl.generate_json(
+            model="claude-opus-5-5",
+            prompt="Analyze video",
+            media=[MediaAttachment(path=vid, mime_type="video/mp4")],
+        )
+        assert res["style_name"] == "Claude Cinema"
+        assert res["_provider_meta"]["video_adapted_frames"] >= 2
+        assert any(b.get("type") == "image" for b in ant_payloads[0]["messages"][0]["content"])
+
+    # 2. OpenAI-Compatible falls back cleanly when local endpoint rejects response_format
+    calls = {"n": 0}
+
+    def fake_compat(url, *, payload=None, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            assert "response_format" in payload
+            raise ProviderError("response_format unsupported")
+        assert "response_format" not in payload
+        return {"choices": [{"message": {"content": json.dumps({"style_name": "Qwen3 VL Look"})}}]}
+
+    with patch("video_dna.providers._http_json_request", side_effect=fake_compat):
+        ocl = OpenAICompatClient(api_key="k", base_url="http://localhost:11434/v1")
+        res2 = ocl.generate_json(model="qwen3-vl", prompt="Analyze", media=[MediaAttachment(path=vid, mime_type="video/mp4")])
+        assert res2["style_name"] == "Qwen3 VL Look"
+        assert calls["n"] == 2
+
+    # 3. End-to-end analyze_video(..., provider='openai') routes through GPT-6.3 Astra cleanly
+    fake_astra_client = MagicMock()
+    fake_astra_client.generate_json.return_value = {
+        "style_name": "Astra Studio Look",
+        "style_codename": "Astra Studio Look",
+        "style_summary": "Warm cinema look reverse-engineered by GPT-6.3 Astra.",
+        "one_line_dna": "Warm cinema grade with balanced pacing.",
+    }
+    vault = tmp_path / "styles" / "astra-vault"
+    with (
+        patch("video_dna.pipeline.resolve_provider", return_value="openai"),
+        patch("video_dna.pipeline.create_multimodal_client", return_value=("openai", fake_astra_client)),
+    ):
+        an = analyze_video(vid, output_dir=vault, style_name="astra-vault", provider="openai", tier="balanced")
+        assert an["gemini4_info"]["provider"] == "openai"
+        assert an["gemini4_info"]["mode"] == "openai_gpt63_astra"
+        assert "gpt-6.3-astra" in an["gemini4_info"]["models_used"]
+        assert verify_vault(vault)["valid"] is True
+
+
+def test_multi_agent_skill_installer_pro_nle_exports_and_pack_roundtrip(tmp_path: Path):
+    """Verify multi-agent skill install (Antigravity/Codex/Claude/OpenCode/Cursor), NLE pack & .stylevault.zip safety."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    from video_dna.nle_export import export_style_pack, import_style_pack
+    from video_dna.vault import install_core_skill, install_vault_skill
+
+    # 1. Core skill installs to ALL agents inside isolated tmp workspace
+    installed_core = install_core_skill(agent="all", cwd=tmp_path)
+    assert len(installed_core) >= 4
+    assert (tmp_path / ".agents" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+    assert (tmp_path / ".claude" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+    assert (tmp_path / ".opencode" / "skills" / "gemini-video-dna" / "SKILL.md").is_file()
+    assert (tmp_path / ".cursor" / "rules" / "gemini-video-dna.mdc").is_file()
+
+    # 2. Build vault & validate Pro NLE export pack (EDL, FCPXML v1.10, DaVinci Resolve recipe, Remotion TS)
+    vid = _synthesize_test_video(tmp_path / "nle_ref.mp4", palette_mode="warm_cinema", shot_durations=(1.4, 1.4))
+    vault = tmp_path / "styles" / "pro-nle"
+    analyze_video(vid, output_dir=vault, style_name="pro-nle", offline=True)
+    assert verify_vault(vault)["valid"] is True
+
+    edl_txt = (vault / "nle" / "timeline.edl").read_text(encoding="utf-8")
+    assert "FCM: NON-DROP FRAME" in edl_txt and "01:00:00:00" in edl_txt
+    fcpxml_root = ET.fromstring((vault / "nle" / "timeline.fcpxml").read_text(encoding="utf-8"))
+    assert fcpxml_root.tag == "fcpxml" and fcpxml_root.attrib.get("version") == "1.10"
+    resolve_json = json.loads((vault / "nle" / "davinci_resolve_recipe.json").read_text(encoding="utf-8"))
+    assert "davinci_primary_wheels_rgb" in resolve_json
+    remotion_ts = (vault / "nle" / "remotion_style.ts").read_text(encoding="utf-8")
+    assert "export const VIDEO_STYLE_DNA =" in remotion_ts
+
+    # 3. Vault skill installs cleanly to all agents
+    install_vault_skill(vault, agent="all", cwd=tmp_path)
+    assert (tmp_path / ".claude" / "skills" / "style-pro-nle" / "SKILL.md").is_file()
+    assert (tmp_path / ".cursor" / "rules" / "style-pro-nle.mdc").is_file()
+
+    # 4. Sellable .stylevault.zip export + verified import roundtrip via CLI
+    pack_zip = tmp_path / "pro-nle.stylevault.zip"
+    assert cli_main(["export-pack", str(vault), "-o", str(pack_zip), "--creator", "TestStudio"]) == 0
+    assert pack_zip.is_file() and pack_zip.stat().st_size > 2000
+
+    restored_dir = tmp_path / "restored_vault"
+    assert cli_main(["import-pack", str(pack_zip), "-o", str(restored_dir)]) == 0
+    assert verify_vault(restored_dir)["valid"] is True
+
+    # 5. Zip-slip path traversal protection rejects malicious archive
+    evil_zip = tmp_path / "evil.stylevault.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("vault/../../escaped.txt", "pwned")
+    with pytest.raises(ValueError, match="Unsafe path"):
+        import_style_pack(evil_zip, tmp_path / "evil_out")
+
+
+def test_benchmark_suite_smoke():
+    """Verify the quantitative reverse-engineering benchmark suite passes end-to-end."""
+    from video_dna.benchmark import run_benchmark_suite
+
+    res = run_benchmark_suite(archetypes=["teal_orange_cinema_239", "silent_ai_portrait_916"])
+    assert res["all_passed"] is True, f"Benchmark failed: {res}"
+    assert res["overall_benchmark_score"] >= 88.0
+    assert res["mean_lut_error_reduction_pct"] >= 45.0
+
 
 
 

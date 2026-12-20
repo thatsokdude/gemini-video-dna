@@ -23,8 +23,46 @@ def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
     )
 
 
+def _find_aligned_text_line(
+    mask: np.ndarray,
+    edges: np.ndarray,
+    *,
+    h: int,
+    rw: int,
+    ref_dim: int,
+) -> tuple[list[tuple[int, int, int, int, int]], np.ndarray]:
+    """Find horizontally aligned crisp character blobs in a binary polarity mask."""
+    n_cc, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    char_boxes: list[tuple[int, int, int, int, int]] = []
+    min_h = max(5, int(ref_dim * 0.032))
+    max_h = max(min_h + 6, int(ref_dim * 0.28))
+    for i in range(1, n_cc):
+        x, y, bw, bh, area = stats[i]
+        # Allow both single characters and bold outlined word-blobs on narrow 9:16 portrait videos
+        if min_h <= bh <= max_h and 2 <= bw <= int(rw * 0.58) and area >= 8:
+            e_density = float((edges[y : y + bh, x : x + bw] > 0).mean())
+            if e_density >= 0.14:
+                char_boxes.append((x, y, bw, bh, i))
+    if len(char_boxes) < 3:
+        return [], labels
+
+    ys = np.array([b[1] + b[3] / 2.0 for b in char_boxes], dtype=np.float32)
+    hs = np.array([b[3] for b in char_boxes], dtype=np.float32)
+    med_y = float(np.median(ys))
+    med_h = float(np.median(hs))
+    aligned = [b for b in char_boxes if abs((b[1] + b[3] / 2.0) - med_y) <= max(6.0, med_h * 0.95)]
+    if len(aligned) < 3:
+        return [], labels
+    xs = [b[0] for b in aligned]
+    x2s = [b[0] + b[2] for b in aligned]
+    span_w = (max(x2s) - min(xs)) / max(1.0, rw)
+    if span_w < (0.20 if len(aligned) == 3 else 0.12):
+        return [], labels
+    return aligned, labels
+
+
 def _scan_band(bgr: np.ndarray, y0_frac: float, y1_frac: float) -> dict[str, Any]:
-    """Detect crisp high-contrast horizontal caption glyph bands inside a vertical ROI."""
+    """Detect crisp high-contrast horizontal caption glyph bands (dual-polarity: dark & light/neon backgrounds)."""
     h, w = bgr.shape[:2]
     y0 = max(0, int(h * y0_frac))
     y1 = min(h, int(h * y1_frac))
@@ -34,45 +72,33 @@ def _scan_band(bgr: np.ndarray, y0_frac: float, y1_frac: float) -> dict[str, Any
     roi = bgr[y0:y1, :]
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     rh, rw = gray.shape
+    ref_dim = min(h, w)
 
-    # Morphological top-hat isolates crisp stroke-like characters (sized for bold subtitle strokes up to ~7.5% height)
-    k_sz = max(7, int(round(h * 0.075)) | 1)
+    # Scale stroke kernel by min(h, w) so both 16:9 landscape and 9:16 vertical videos isolate letters crisply
+    k_sz = max(7, int(round(ref_dim * 0.085)) | 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k_sz, k_sz))
     tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
-    edges = cv2.Canny(gray, 80, 195)
+    blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
+    edges = cv2.Canny(gray, 75, 185)
 
-    # Find horizontally aligned crisp character blobs
-    bright_glyphs = ((tophat > 36) & (gray > 145)).astype(np.uint8)
-    n_cc, labels, stats, _ = cv2.connectedComponentsWithStats(bright_glyphs, connectivity=8)
+    # Polarity 1: Bright glyph fills (white/yellow text on dark/mid/colored backgrounds)
+    bright_mask = ((tophat > 26) & (gray > 130)).astype(np.uint8)
+    b_aligned, b_labels = _find_aligned_text_line(bright_mask, edges, h=h, rw=rw, ref_dim=ref_dim)
 
-    char_boxes = []
-    min_h = max(6, int(h * 0.025))
-    max_h = max(min_h + 6, int(h * 0.24))
-    for i in range(1, n_cc):
-        x, y, bw, bh, area = stats[i]
-        if min_h <= bh <= max_h and 2 <= bw <= int(rw * 0.18) and area >= 10:
-            # Check edge density around this glyph (real captions have crisp high-contrast edges)
-            e_density = float((edges[y : y + bh, x : x + bw] > 0).mean())
-            if e_density >= 0.10:
-                char_boxes.append((x, y, bw, bh, i))
+    # Polarity 2: Dark strokes/outlines (black text or dark-outlined yellow/white captions on bright/pastel/neon backgrounds)
+    dark_mask = ((blackhat > 30) & (gray < 115)).astype(np.uint8)
+    d_aligned, d_labels = _find_aligned_text_line(dark_mask, edges, h=h, rw=rw, ref_dim=ref_dim)
 
-    if len(char_boxes) < 4:
-        return {"detected": False, "score": 0.0}
-
-    # Check horizontal alignment (text characters share a consistent baseline y!)
-    ys = np.array([b[1] + b[3] / 2.0 for b in char_boxes], dtype=np.float32)
-    hs = np.array([b[3] for b in char_boxes], dtype=np.float32)
-    med_y = float(np.median(ys))
-    med_h = float(np.median(hs))
-    aligned = [b for b in char_boxes if abs((b[1] + b[3] / 2.0) - med_y) <= max(6.0, med_h * 0.9)]
-    if len(aligned) < 4:
+    if len(b_aligned) >= len(d_aligned) and b_aligned:
+        aligned, labels, polarity = b_aligned, b_labels, "bright"
+    elif d_aligned:
+        aligned, labels, polarity = d_aligned, d_labels, "dark"
+    else:
         return {"detected": False, "score": 0.0}
 
     xs = [b[0] for b in aligned]
     x2s = [b[0] + b[2] for b in aligned]
-    span_w = (max(x2s) - min(xs)) / max(1.0, rw)
-    if span_w < 0.12:
-        return {"detected": False, "score": 0.0}
+    med_h = float(np.median([b[3] for b in aligned]))
 
     # Sample interior glyph pixels for true caption fill color!
     glyph_mask = np.zeros((rh, rw), dtype=bool)
@@ -80,21 +106,33 @@ def _scan_band(bgr: np.ndarray, y0_frac: float, y1_frac: float) -> dict[str, Any
         glyph_mask |= labels == cid
 
     rgb_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
-    glyph_rgb = rgb_roi[glyph_mask]
-    # Take the brightest 40% of glyph pixels (avoids anti-aliased dark outline pixels)
-    glyph_lum = 0.2126 * glyph_rgb[:, 0] + 0.7152 * glyph_rgb[:, 1] + 0.0722 * glyph_rgb[:, 2]
-    core = glyph_rgb[glyph_lum >= np.percentile(glyph_lum, 60)]
-    if len(core) == 0:
-        core = glyph_rgb
-    med_rgb = (int(np.median(core[:, 0])), int(np.median(core[:, 1])), int(np.median(core[:, 2])))
+    if polarity == "bright":
+        glyph_rgb = rgb_roi[glyph_mask]
+        glyph_lum = 0.2126 * glyph_rgb[:, 0] + 0.7152 * glyph_rgb[:, 1] + 0.0722 * glyph_rgb[:, 2]
+        core = glyph_rgb[glyph_lum >= np.percentile(glyph_lum, 60)]
+        if len(core) == 0:
+            core = glyph_rgb
+        med_rgb = (int(np.median(core[:, 0])), int(np.median(core[:, 1])), int(np.median(core[:, 2])))
+        dil = cv2.dilate(glyph_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        ring = dil & (~glyph_mask)
+        ring_luma = float(gray[ring].mean()) if ring.any() else 128.0
+        has_dark_outline = ring_luma < 70.0
+    else:
+        # For dark-outlined captions on light backgrounds, sample inside the tight text bbox for bright fill vs dark fill
+        x_min, x_max = max(0, min(xs)), min(rw, max(x2s))
+        y_min = max(0, min(b[1] for b in aligned))
+        y_max = min(rh, max(b[1] + b[3] for b in aligned))
+        box_rgb = rgb_roi[y_min:y_max, x_min:x_max]
+        box_sat = cv2.cvtColor(roi[y_min:y_max, x_min:x_max], cv2.COLOR_BGR2HSV)[..., 1]
+        vivid = box_rgb[box_sat > 110]
+        if len(vivid) >= 12:
+            med_rgb = (int(np.median(vivid[:, 0])), int(np.median(vivid[:, 1])), int(np.median(vivid[:, 2])))
+        else:
+            dark_rgb = rgb_roi[glyph_mask]
+            med_rgb = (int(np.median(dark_rgb[:, 0])), int(np.median(dark_rgb[:, 1])), int(np.median(dark_rgb[:, 2])))
+        has_dark_outline = True
 
-    # Check dark stroke/outline immediately surrounding the glyphs
-    dil = cv2.dilate(glyph_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-    ring = dil & (~glyph_mask)
-    ring_luma = float(gray[ring].mean()) if ring.any() else 128.0
-    has_dark_outline = ring_luma < 65.0
-
-    score = min(1.0, len(aligned) / 14.0) * (1.2 if has_dark_outline else 0.85)
+    score = min(1.0, len(aligned) / 12.0) * (1.2 if has_dark_outline else 0.9)
     return {
         "detected": True,
         "score": round(float(score), 3),

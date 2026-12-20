@@ -1,217 +1,163 @@
-<div align="center">
+# Video DNA Studio (`gemini-video-dna` v2.0)
 
-# `gemini-video-dna`
+> **Universal Multimodal Video Reverse-Engineering & Director Style-Cloning Studio**
+> Works with **OpenAI GPT-6.3 Astra** (native `video_read` + `input_audio`), **Google Gemini 4** (`Carbon`, `Neon`, `Hydrogen` + `Gemini Omni 1.2 Flash`), **Anthropic Claude 5.5** (`Opus`, `Sonnet`, `Haiku`), **any OpenAI-compatible multimodal endpoint** (OpenRouter, Qwen3-VL, Grok, Ollama, vLLM), and **100% Offline Local Forensics**.
+>
+> Ready out-of-the-box for **Google Antigravity**, **OpenAI Codex CLI**, **Claude Code**, **OpenCode**, and **Cursor** (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `.cursor/rules/*.mdc`).
 
-**Gemini 4-Native Video Reverse-Engineering & Director Style-Cloning Engine**
-
-Reverse-engineer any video down to every pixel, 3D color LUT, virtual lighting rig, camera trajectory, handheld jitter spectrum, cut-to-beat rhythm, typography token, and audio mix — then auto-generate a **self-contained Style Vault + Antigravity Skill** to direct, generate, grade, and verify **brand-new videos on any topic** as if the original creator and editor made them.
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-%E2%89%A53.10-blue.svg)](pyproject.toml)
-[![Gemini 4 Native](https://img.shields.io/badge/Gemini%204-Carbon%20%7C%20Neon%20%7C%20Hydrogen-8b5cf6.svg)](skills/gemini-video-dna/references/gemini4-architecture.md)
-[![Gemini Omni](https://img.shields.io/badge/Video%20Gen-Gemini%20Omni%201.2%20Flash-10b981.svg)](skills/gemini-video-dna/references/gemini4-architecture.md)
-[![Antigravity Skill](https://img.shields.io/badge/Agent-Antigravity%20%7C%20Claude%20Code%20%7C%20Codex-f59e0b.svg)](skills/gemini-video-dna/SKILL.md)
-
-</div>
+[![Tests](https://img.shields.io/badge/tests-passing-10b981.svg)](#verified-6-archetype-benchmark)
+[![Benchmark](https://img.shields.io/badge/6--archetype%20benchmark-94.2%2F100%20(51%2F51)-38bdf8.svg)](#verified-6-archetype-benchmark)
+[![Version](https://img.shields.io/badge/version-2.0.0-a78bfa.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](LICENSE)
 
 ---
 
-## Why `gemini-video-dna`?
+## Why Video Creators, Agencies & AI Builders Choose Video DNA Studio
 
-Most video analyzers stop at a text summary or a literal shot-for-shot swap of the exact same video. **`gemini-video-dna`** goes further by combining **deterministic pixel/signal forensics** with **100% Gemini 4-native multimodal intelligence**:
+Drop in **any** reference video and `video-dna` reverse-engineers every pixel, light source, camera trajectory, cut rhythm, caption style, and audio stem into a **self-contained, SHA-256 verified Style Vault** + **Pro NLE Creator Pack** + **Reusable AI Agent Skill** — so you (or your AI agent) can shoot, source, animate, grade, and master brand-new videos on **any topic** in that exact visual & editorial style.
 
-| Capability | What `gemini-video-dna` Extracts & Produces |
-|---|---|
-| **100% Gemini 4 Native** | Built directly on `google-genai >= 3.4` for **`gemini-4-carbon`**, **`gemini-4-neon`**, and **`gemini-4-hydrogen`**. Uses **Agentic Video Understanding** (`MediaProcessing.AGENTIC`), per-part **`ULTRA_HIGH` `media_resolution`** on hero keyframes, native **`ThinkingConfig(thinking_level=...)`**, zero deprecated params, and **`gemini-omni-1.2-flash`** video generation & conversational editing. |
-| **Pixel-Level Color & Optics Science** | Extracts 3-way lift/gamma/gain RGB wheels, CIE LAB tonal distribution, 8-color perceptual palette, 11-point tone curve, film grain sigma, bloom/halation glow, chromatic aberration, radial vignette — and exports a real **33×33×33 `.cube` 3D LUT** + one-click **FFmpeg grade script**. |
-| **3D Virtual Lighting & Lens Rig** | Measures key azimuth/elevation, key-to-fill contrast ratio in EV stops, shadow penumbra softness, subject vs. background Kelvin temperature split, rim lights, practicals, and shallow DOF bokeh ratio — and renders a crisp top-down **`lighting_rig.svg`** studio blueprint. |
-| **Camera Physics & Handheld Jitter FFT** | Dense optical-flow pan/tilt/dolly/roll/parallax decomposition + **FFT micro-jitter spectrum** (Hz & RMS) distinguishing locked tripods, silk gimbals, subtle handheld breathe, and energetic vlog shake, plus speed-ramp detection. |
-| **Editing Rhythm & Audio DNA** | Shot-length distributions (hook vs. body vs. outro), transition taxonomy, EBU R128 integrated LUFS / LRA / True Peak, BPM & beat grid, **millisecond cut-to-beat sync histogram**, spectral tilt, SFX transients, and **`audio_profile.png`** timeline plot. |
-| **Self-Contained Style Vault + Auto-Generated Skill** | Saves **everything** an AI agent needs into `styles/<slug>/` AND auto-generates a ready-to-install **per-style Antigravity Skill** (`SKILL.md` → `.agents/skills/style-<slug>/SKILL.md`) so future sessions automatically direct new videos in that exact creator's style. |
-| **Real-Footage Sourcing & Dynamic GitHub Repo Matcher** | **Never fakes real-life photos/videos with code:** routes live-action & photo shots to open-source media-sourcing repos (`thatsokdude/unlimited-video-asset`, `yt-dlp/yt-dlp`, `mikf/gallery-dl`) and grades them through the Vault LUT. For 2D/3D animations, smooth 3D camera moves, and Gaussian blur/bloom, dynamically matches & live-searches GitHub (`video-dna recommend-repos --search-github`) for **Remotion**, **HyperFrames**, `three.js`, `camera-controls`, `postprocessing`, `GSAP`, `motion-canvas`, etc. |
-| **Pre-Build Personalization Gate** | Before building the Style Vault & Skill, asks if you want to layer your own **personal characteristic signature** (warmer/cooler color shift baked into the `.cube` LUT, brand accent & caption colors, signature wardrobe/props/motifs, pacing/lighting tweaks, custom Do/Never rules) onto the base style — or answer **No** (`--exact`) to preserve 100% exact reference fidelity. Untouched base DNA is always kept in `dna/base_dna_snapshot.json` so you can remix or `--reset-to-exact` anytime. |
-| **Pre-Skill 10s Frame-by-Frame Proof Gate** | Before locking/installing the Style Skill, tests a **10-second different-topic proof video** frame-by-frame (`video-dna proof-check`), renders a side-by-side **`proof/proof_comparison_sheet.jpg`** strip across 7 fidelity dimensions (+ optional `gemini-4-carbon` critic), and unlocks `SKILL.md` installation **only when it passes**. |
-| **10-Point Verifier & Style Fidelity Scorer** | Built-in `video-dna doctor`, `video-dna verify <vault>` (SHA-256 manifest, `.cube` LUT validation, `bash -n`, frontmatter/JSON checks), and **`video-dna compare`** scoring newly created videos **0–100** against the original Style Vault. |
+### What Ships Inside Every Style Vault (29+ Verified Artifacts)
+
+| Deliverable | Files Inside Style Vault | Ready For |
+|---|---|---|
+| **3-Zone Split-Tone 3D LUT** | `dna/grade.cube` (33×33×33 CIE LAB + PCHIP quantile-anchored shadows/midtones/highlights) | DaVinci Resolve, Premiere Pro, Final Cut Pro, CapCut, FFmpeg |
+| **Pro NLE Timeline & Colorist Pack** | `nle/timeline.edl` (CMX 3600), `nle/timeline.fcpxml` (v1.10 w/ beat markers), `nle/davinci_resolve_recipe.json` | DaVinci Resolve 19+, Adobe Premiere Pro, Final Cut Pro, Avid |
+| **Remotion & HyperFrames Theme** | `nle/remotion_style.ts`, `dna/style_tokens.css`, `dna/captions.ass` | Remotion, HyperFrames, GSAP, Three.js / React Three Fiber |
+| **3D Virtual Lighting & Optics** | `refs/lighting_rig.svg`, `refs/color_palette.png`, `dna/lighting_camera.json` (key azimuth, fill ratio, grain, vignette, active letterbox crop) | Filmmakers, 3D Lighting Artists, AI Video Directors |
+| **One-Click Mastering Chain** | `prompts/ffmpeg_grade_chain.sh` (3D LUT + grain + vignette + **Hollywood post-grade Output Blanking** + EBU R128 LUFS audio) | Automated batch grading (handles silent & audio-less clips cleanly) |
+| **Real-Media & 2D/3D Repo Matcher** | `dna/toolchain_repos.json` (`unlimited-video-asset`, `yt-dlp`, `gallery-dl` for real footage; Three.js, `camera-controls`, `postprocessing`, GSAP, Manim, `p5.brush` for 2D/3D) | Autonomous AI Video Agents |
+| **10s Frame-by-Frame Proof Gate** | `proof/proof_comparison_sheet.jpg`, `proof/proof_audit.json` | Unlocks & installs `SKILL.md` **only** after proving new-topic style fidelity |
+| **Sellable Creator Bundle** | `video-dna export-pack` → `*.stylevault.zip` (checksum-verified, commercial license metadata) | Gumroad, LemonSqueezy, Agency Client Handoffs |
+| **Interactive Studio Report** | `report.html` (dark-mode dashboard with NLE links, storyboard, swatches & 1-click Copy buttons) | Client Reviews & Portfolio Delivery |
 
 ---
 
-## Quick Start
+## Verified 6-Archetype Benchmark (`video-dna benchmark`)
 
-### 1. Install in Antigravity (Recommended)
+Every release is verified against a **6-archetype ground-truth quantitative benchmark** testing active-frame letterbox cropping, true 3-zone split-tone LUT CIE LAB ΔE error reduction on neutral footage, shot-cut accuracy, dual-polarity CV captions (landscape & 9:16 portrait), audio/silent handling, Pro NLE exports, 10s different-topic Proof Gate passing, and wrong-style rejection margin:
+
+| Archetype | Overall | GT Checks | 10s Proof Score | Wrong-Style Score | Discrimination Margin | LUT ΔE (Pre → Post) | LUT Error Reduction |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `teal_orange_cinema_239` (2.39:1 letterbox + split tone) | **92.8** | **9/9** | 85.3 | 68.5 | **+16.8 pts** | `17.6 → 7.6` | **+56.9%** |
+| `neon_cyberpunk_fast_cuts` (fast cuts + jitter + captions) | **93.8** | **8/8** | 87.2 | 60.3 | **+26.9 pts** | `30.4 → 12.4` | **+59.1%** |
+| `clean_minimalist_motion_2d` (high-key 2D + center text) | **93.9** | **9/9** | 82.6 | 65.7 | **+16.9 pts** | `23.2 → 3.6` | **+84.6%** |
+| `vintage_film_lifted_fade` (lifted blacks + grain + vignette) | **94.1** | **9/9** | 83.1 | 73.7 | **+9.4 pts** | `25.6 → 5.2` | **+79.8%** |
+| `silent_ai_portrait_916` (9:16 vertical + audio-less + upper text) | **94.8** | **8/8** | 85.2 | 61.5 | **+23.7 pts** | `22.0 → 4.4` | **+80.2%** |
+| `moody_lowkey_docu` (low-key chiaroscuro lighting) | **95.7** | **8/8** | 87.6 | 58.4 | **+29.2 pts** | `25.9 → 2.7` | **+89.6%** |
+| **Suite Average** | **94.2 / 100** | **51 / 51 (100%)** | **85.2 / 100** | **64.7** | **+20.5 pts** | **Mean −75.0% ΔE** | **+75.0%** |
+
+Run it yourself anytime:
+```bash
+video-dna benchmark
+```
+
+---
+
+## Universal Multimodal AI Provider Matrix
+
+Use **any** multimodal AI model that can see video/images and hear audio — or run 100% locally with `--offline`:
 
 ```bash
-# Add skill directly to Antigravity
-npx skills add thatsokdude/gemini-video-dna -g -a antigravity -y
+# Auto-detect best configured provider (Gemini 4 -> GPT-6.3 Astra -> Claude 5.5 -> OpenAI-Compatible)
+video-dna analyze ref.mp4 --name my-style --provider auto --exact --search-github
 
-# Install CLI package (requires Python 3.10+ and ffmpeg)
-pip install "git+https://github.com/thatsokdude/gemini-video-dna.git"
+# OpenAI GPT-6.3 Astra (native Responses API video_read + input_audio, effort low/medium/high/xhigh/max)
+export OPENAI_API_KEY="sk-..."
+video-dna analyze ref.mp4 --name my-style --provider openai --tier ultra --exact
+
+# OpenAI GPT-6.3 Astra with LOCAL privacy-preserving video_read (raw MP4 never leaves your machine!)
+video-dna analyze ref.mp4 --name my-style --provider openai --local-video-read --exact
+
+# Google Gemini 4 (Agentic Video Understanding + ULTRA_HIGH hero frames + Gemini Omni 1.2 Flash)
+export GEMINI_API_KEY="..."
+video-dna analyze ref.mp4 --name my-style --provider gemini --tier ultra --exact
+
+# Anthropic Claude 5.5 (claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5)
+export ANTHROPIC_API_KEY="sk-ant-..."
+video-dna analyze ref.mp4 --name my-style --provider anthropic --tier balanced --exact
+
+# Any OpenAI-Compatible Multimodal Endpoint (OpenRouter, Qwen3-VL, Grok, Ollama, vLLM, Azure, Bedrock)
+export OPENAI_COMPAT_BASE_URL="https://openrouter.ai/api/v1"
+export OPENAI_COMPAT_API_KEY="sk-or-..."
+video-dna analyze ref.mp4 --name my-style --provider openai-compatible --model "qwen/qwen3-vl-max" --exact
 ```
 
-Or simply tell Antigravity / Claude Code / Codex:
-```text
-Install https://github.com/thatsokdude/gemini-video-dna, reverse-engineer /path/to/reference.mp4 into a Style Vault + Skill, run the 10s frame-by-frame proof check, and then direct a new 45s video about [my topic] in that exact style.
-```
+---
 
-### 2. Local Clone & One-Command Setup
+## Quick Start & One-Command Multi-Agent Install
 
+### 1. Install
 ```bash
 git clone https://github.com/thatsokdude/gemini-video-dna.git
 cd gemini-video-dna
-bash scripts/install.sh
+pip install -e .
+video-dna doctor
 ```
 
-Set your Gemini API key for full Gemini 4 + Gemini Omni mode (or pass `--offline` for zero-key local forensics):
-
+### 2. Install the Skill into Your AI Coding Agent (Antigravity, Codex, Claude Code, OpenCode, Cursor)
 ```bash
-export GEMINI_API_KEY="your-api-key"
-video-dna doctor --live
+# Install into ALL major AI coding agents at once!
+video-dna install-skill --agent all
+
+# Or target a specific agent (add --global for user-wide home install):
+video-dna install-skill --agent codex
+video-dna install-skill --agent claude
+video-dna install-skill --agent opencode
+video-dna install-skill --agent antigravity
+video-dna install-skill --agent cursor
+```
+
+### 3. Reverse-Engineer, Personalize (Optional), Proof-Check & Export a Sellable Pack
+```bash
+# 1. Analyze with interactive Personalization Gate (or pass --exact for 100% fidelity)
+video-dna analyze reference.mp4 --name midnight-cinema --interactive --search-github
+
+# 2. Discover the best open-source GitHub repos for real footage, 3D smooth camera, or Gaussian blur
+video-dna recommend-repos ./styles/midnight-cinema --search-github
+video-dna recommend-repos --query "three.js smooth camera movement" --limit 5
+
+# 3. Mandatory 10s different-topic frame-by-frame Proof Gate (unlocks & installs Skill ONLY on PASS)
+video-dna proof-check ./styles/midnight-cinema \
+  --simulate-proof \
+  --topic "Artisan Espresso Roasting" \
+  --install-skill-on-pass --agent all
+
+# 4. Package into a portable, sellable .stylevault.zip Creator Product Bundle
+video-dna export-pack ./styles/midnight-cinema --creator "Your Studio" --license "Commercial License"
+
+# 5. Direct a brand-new video on any topic using the verified Style Vault
+video-dna direct ./styles/midnight-cinema --topic "Why mechanical watches beat smartwatches" --duration 45
 ```
 
 ---
 
-## Core Workflow
-
-### Step 1 — Reverse-Engineer Any Video into a Style Vault (Exact or Personalized)
-
-```bash
-# Interactive mode: previews base DNA & asks if you want to personalize before building the Vault
-video-dna analyze reference.mp4 --name cinema-noir --tier balanced --interactive --search-github
-
-# Exact mode (user answered "No" to changes — 100% exact reverse-engineered fidelity):
-video-dna analyze reference.mp4 --name cinema-noir --tier balanced --exact --search-github
-
-# Personalized mode (base reverse-engineered style + your personal characteristic signature):
-video-dna analyze reference.mp4 --name my-cinema-noir --tier balanced --search-github \
-  --brand "MyStudio" \
-  --accent-color "#00F5D4" \
-  --kelvin-shift 350 \
-  --trait "signature matte-black glasses" \
-  --trait "warm practical desk lamp in background left" \
-  --do-rule "Always punch in 8% on key thesis sentence"
-```
-
-You can also personalize or reset any existing Style Vault later without re-running Gemini 4:
-
-```bash
-video-dna personalize styles/cinema-noir --accent-color "#FF5500" --trait "neon desk sign" --reinstall-skill
-video-dna personalize styles/cinema-noir --reset-to-exact --reinstall-skill
-```
-
-Tier presets:
-- `--tier ultra` — `gemini-4-carbon` (Global + Bible Synthesis) + `gemini-4-neon` (Per-Shot `ULTRA_HIGH`)
-- `--tier balanced` *(default)* — `gemini-4-neon` (Global) + `gemini-4-hydrogen` (Per-Shot `ULTRA_HIGH`) + `gemini-4-carbon` (Bible Synthesis)
-- `--tier fast` / `--tier free` — `gemini-4-hydrogen` across all passes (works on Google AI Studio Free Tier)
-- `--offline` — 100% local pixel, 3D LUT, lighting rig, optical-flow, CV caption, and audio forensics with zero API calls
-
-### Step 2 — Choose Best Open-Source GitHub Repos & Verify Vault Integrity
-
-```bash
-video-dna verify styles/cinema-noir
-video-dna recommend-repos styles/cinema-noir --search-github
-video-dna recommend-repos styles/cinema-noir --query "three.js smooth camera movement postprocessing gaussian blur"
-```
-
-### Step 3 — Mandatory 10-Second Frame-by-Frame Proof Gate (Before Installing Skill)
-
-```bash
-# Audit your 10s different-topic proof video frame-by-frame & unlock/install Skill ONLY on PASS:
-video-dna proof-check styles/cinema-noir \
-  --proof-video out/proof_10s.mp4 \
-  --topic "Artisan Espresso Extraction" \
-  --min-score 78 \
-  --vlm \
-  --install-skill-on-pass
-
-# Or run the built-in automated 10s vault-artifact proof test:
-video-dna proof-check styles/cinema-noir --simulate-proof --topic "Artisan Coffee Roasting" --install-skill-on-pass
-```
-
-### Step 4 — Direct & Produce a Brand-New Video on ANY Topic in That Verified Style
-
-```bash
-# Direct a brand-new video using everything in the Style Vault folder
-video-dna direct styles/cinema-noir \
-  --topic "Why mechanical watches still outlast smartwatches" \
-  --duration 45 \
-  -o out/watches_reel
-
-# Preview Gemini Omni 1.2 Flash generation batches safely (zero spend)
-video-dna generate out/watches_reel/production_plan.json --dry-run
-
-# Generate + automatically apply the vault's 3D .cube LUT, grain, vignette & LUFS mastering
-video-dna generate out/watches_reel/production_plan.json --execute --grade
-
-# Final 0-100 style fidelity audit
-video-dna compare styles/cinema-noir out/watches_reel/final_graded.mp4 --vlm
-```
-
----
-
-## Inside a Generated Style Vault (`styles/<slug>/`)
-
-Every reverse-engineered video produces a portable, SHA-256 verified Style Vault folder containing everything a Gemini 4 model, Antigravity agent, Remotion/HyperFrames project, or FFmpeg pipeline needs:
-
-```text
-styles/<slug>/
-├── STYLE.md                        # Layered L0/L1/L2/L3 Director's Manifest (progressive disclosure)
-├── SKILL.md                        # Auto-generated Antigravity Skill for THIS exact style
-├── report.html                     # Interactive dark-mode visual dossier
-├── manifest.json                   # Schema metadata + SHA-256 checksums for every file
-├── dna/
-│   ├── director_dna.json           # Master Style Bible, hook mechanics, narrative arc, Do/Never rules
-│   ├── personalization.json        # Personal characteristic overrides & deltas (or exact fidelity record)
-│   ├── base_dna_snapshot.json      # Untouched exact reverse-engineered baseline (for remix/reset)
-│   ├── toolchain_repos.json        # Matched + live-discovered GitHub repos (sourcing, 2D/3D, blur, Remotion/HyperFrames)
-│   ├── color_grade.json            # 3-way wheels, LAB palette, tone curve, grain/halation/vignette
-│   ├── grade.cube                  # Standards-compliant 33x33x33 3D LUT (FFmpeg / Resolve / Premiere)
-│   ├── lighting_camera.json        # 3D lighting rig + optical flow + handheld jitter FFT
-│   ├── editing_rhythm.json         # Shot duration stats, transitions, beat-sync offsets
-│   ├── typography_hud.json         # Caption font, stroke, animation, safe zones & HUD specs
-│   ├── captions.ass                # Styled ASS subtitle template ready for FFmpeg burn-in
-│   ├── style_tokens.css            # CSS custom properties for Remotion / HyperFrames overlays
-│   ├── audio_dna.json              # EBU R128 LUFS, BPM, beat sync, spectral balance, SFX map
-│   ├── shots.json                  # Shot-by-shot cinematography & reusable style-template prompts
-│   └── production_forensics.json   # Container/AIGC metadata & production-method verdict
-├── refs/
-│   ├── master_storyboard.jpg       # Annotated contact sheet across all shots
-│   ├── color_palette.png           # Dominant swatches + Luma tone curve plot
-│   ├── lighting_rig.svg            # Top-down 2D studio lighting & camera diagram
-│   ├── audio_profile.png           # Waveform + RMS + beat grid + cut markers
-│   ├── keyframes/                  # ULTRA_HIGH hero frames, first/mid/last & 3-up contact sheets
-│   └── motion_strips/              # 12 FPS transition strips around cuts
-├── proof/                          # Generated by `video-dna proof-check`
-│   ├── proof_comparison_sheet.jpg  # Side-by-side Reference vs 10s Proof frame-by-frame strip
-│   └── proof_audit.json            # Per-frame LAB deltas, 7-dimension scores & PASS/FAIL gate
-└── prompts/
-    ├── new_topic_director.md       # Ready-to-run Gemini 4 director prompt pack
-    ├── gemini_omni_prompts.json    # Gemini Omni 1.2 Flash recipes + reference-image slots
-    └── ffmpeg_grade_chain.sh       # Executable 3D LUT + grain + vignette + LUFS mastering script
-```
-
----
-
-## CLI Reference
+## Full CLI Reference
 
 | Command | Description |
 |---|---|
-| `video-dna analyze <video>` | Reverse-engineer a video into a Style Vault (`--interactive`, `--exact`, `--overrides`, `--search-github`) |
-| `video-dna recommend-repos [vault]` | Recommend & live-search best GitHub repos for real-footage sourcing and 2D/3D/shader rendering |
-| `video-dna proof-check <vault>` | Run 10s different-topic frame-by-frame Proof-of-Fidelity Gate (`--proof-video` or `--simulate-proof`, `--install-skill-on-pass`) |
-| `video-dna personalize <vault>` | Layer personal color/characteristic tweaks onto an existing Style Vault (or `--reset-to-exact`) |
-| `video-dna direct <vault> --topic "..."` | Direct a brand-new video on a new topic using the entire Style Vault |
-| `video-dna generate <plan.json>` | Dry-run (`--dry-run`) or execute (`--execute --grade`) Gemini Omni 1.2 Flash batches |
-| `video-dna compare <ref> <candidate>` | Score style fidelity 0–100 across Color, Lighting, Pacing, Motion, Audio (+ `--vlm`) |
-| `video-dna verify <vault>` | Run 10-point forensic integrity & SHA-256 checkup on a Style Vault |
-| `video-dna doctor [--live]` | Verify Python, FFmpeg, `google-genai` Gemini 4 SDK, and API credentials |
-| `video-dna install-skill [--vault <dir>]` | Install core skill or a Style Vault's generated skill into Antigravity |
-| `video-dna list-styles [dir]` | List all Style Vaults in a folder |
+| `video-dna analyze <video>` | Reverse-engineer a video into a 29-file Style Vault + 3D LUT + Pro NLE Pack + HTML Report |
+| `video-dna recommend-repos [vault]` | Match & live-search GitHub repos for real-footage sourcing (`unlimited-video-asset`, `yt-dlp`, `gallery-dl`) & 2D/3D/camera/blur stacks |
+| `video-dna proof-check <vault>` | Mandatory 10s different-topic frame-by-frame Proof Gate (unlocks & installs `SKILL.md` only on PASS) |
+| `video-dna personalize <vault>` | Layer personal brand colors/Kelvin/traits onto a Style Vault, or `--reset-to-exact` |
+| `video-dna direct <vault> --topic "..."` | Direct a new-topic shotlist + production routing plan in the vault's exact style |
+| `video-dna generate <plan.json>` | Dry-run or execute Gemini Omni 1.2 Flash video batches + auto-apply `ffmpeg_grade_chain.sh` |
+| `video-dna compare <ref> <candidate>` | Quantitative + multimodal visual critic style fidelity score (0–100) |
+| `video-dna export-pack <vault>` | Package a verified Style Vault into a portable, sellable `.stylevault.zip` Creator Bundle |
+| `video-dna import-pack <pack.zip>` | Safely unpack (zip-slip guarded), verify 10/10 integrity, and install Skill into any/all AI agents |
+| `video-dna benchmark` | Run the 6-archetype ground-truth quantitative reverse-engineering benchmark suite |
+| `video-dna verify <vault>` | Run 10-point SHA-256, 3D LUT, frontmatter, FFmpeg syntax, ASS, SVG & NLE integrity checkup |
+| `video-dna doctor [--live]` | Check Python, FFmpeg, Gemini 4, GPT-6.3 Astra, Claude 5.5, OpenAI-compat & installed agent skills |
+| `video-dna install-skill --agent <target>` | Install core or per-style Skill into `antigravity`, `codex`, `claude`, `opencode`, `cursor`, or `all` |
+| `video-dna list-styles` | List all local Style Vaults |
 
 ---
 
-## Responsible Use
+## Architecture & Development
 
-`gemini-video-dna` is built for learning cinematography, lighting, color grading, pacing, and editorial craft — and applying those techniques to **original** topics and assets you own. Never reuse another creator's footage, likeness, voice, or copyrighted music without permission.
+```bash
+pytest -v
+video-dna doctor
+video-dna benchmark
+```
 
-## License
-
-MIT License — see [LICENSE](LICENSE).
+MIT Licensed — free for personal and commercial creator use.

@@ -154,7 +154,15 @@ def render_html_report(
   .pillar {{ background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }}
   .pillar .spec {{ font-family: ui-monospace, monospace; font-size: 12px; color: var(--ok); margin: 4px 0; }}
   details summary {{ cursor: pointer; color: var(--accent-2); font-size: 12px; margin-top: 8px; }}
-  .cmd-box {{ background: #0a1220; border: 1px dashed var(--accent); border-radius: 12px; padding: 14px; font-family: ui-monospace, monospace; font-size: 13px; color: #e0f2fe; }}
+  .cmd-box {{ background: #0a1220; border: 1px dashed var(--accent); border-radius: 12px; padding: 14px; font-family: ui-monospace, monospace; font-size: 13px; color: #e0f2fe; display: flex; justify-content: space-between; align-items: center; gap: 12px; }}
+  .copy-btn {{ background: var(--accent); color: #051320; border: none; border-radius: 8px; padding: 6px 12px; font-weight: 700; font-size: 12px; cursor: pointer; white-space: nowrap; }}
+  .copy-btn:hover {{ filter: brightness(1.1); }}
+  .nle-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }}
+  .nle-card {{ background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; text-decoration: none; color: var(--text); transition: border-color .15s; display: block; }}
+  .nle-card:hover {{ border-color: var(--accent); }}
+  .nle-card .nle-tag {{ font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); font-weight: 700; }}
+  .nle-card .nle-title {{ font-size: 14px; font-weight: 700; margin: 4px 0; }}
+  .nle-card .nle-sub {{ font-size: 12px; color: var(--muted); }}
   .pers-box {{ background: rgba(167,139,250,.1); border: 1px solid var(--accent-2); border-radius: 12px; padding: 14px; margin: 14px 0; font-size: 13px; }}
   .pers-box.exact {{ background: rgba(52,211,153,.08); border-color: var(--ok); }}
   .pers-box ul {{ margin: 8px 0 0 18px; padding: 0; }}
@@ -163,7 +171,7 @@ def render_html_report(
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">Gemini 4 Video DNA &bull; Self-Contained Style Vault ({_esc(style_slug)})</div>
+    <div class="eyebrow">Video DNA Studio v2.0 &bull; Universal Multimodal Style Vault ({_esc(style_slug)})</div>
     <h1>{_esc(codename)}</h1>
     <p class="sub">{_esc(one_line)}</p>
     {pers_banner}
@@ -174,32 +182,45 @@ def render_html_report(
       <div class="kpi"><div class="lbl">Lighting Rig</div><div class="val">{_esc(fill_l.get('contrast_ratio', 'n/a'))} &middot; {_esc(key_l.get('side', 'frontal'))}</div></div>
       <div class="kpi"><div class="lbl">Editing Pace</div><div class="val">{rhythm_metrics.get('median_shot_length_s', 0):.2f}s med &middot; {rhythm_metrics.get('cuts_per_minute', 0):.0f} CPM</div></div>
       <div class="kpi"><div class="lbl">Audio / Beat Sync</div><div class="val">{loud.get('integrated_lufs', -14):.1f} LUFS &middot; {bsync.get('beat_sync_ratio', 0)*100:.0f}% sync</div></div>
-      <div class="kpi"><div class="lbl">Gemini 4 Engine</div><div class="val">{_esc(gemini4_info.get('mode', 'offline'))} ({_esc(gemini4_info.get('tier', 'n/a'))})</div></div>
+      <div class="kpi"><div class="lbl">Multimodal Engine</div><div class="val">{_esc(gemini4_info.get('provider', 'offline'))} &middot; {_esc(gemini4_info.get('mode', 'offline'))}</div></div>
     </div>
   </header>
 
   <section>
-    <h2>1. Create Brand-New Videos in This Exact Style</h2>
-    <div class="cmd-box">
-      video-dna direct . --topic "Your brand-new video topic here" --duration 45 --aspect {_esc(meta.get('aspect_ratio', '9:16'))}
+    <h2>1. Pro Creator NLE &amp; AI Agent Export Pack</h2>
+    <div class="nle-grid">
+      <a class="nle-card" href="dna/grade.cube"><div class="nle-tag">3D Color LUT</div><div class="nle-title">dna/grade.cube</div><div class="nle-sub">33&times;33&times;33 3-Zone Split-Tone LUT for DaVinci Resolve, Premiere, FCP &amp; CapCut</div></a>
+      <a class="nle-card" href="nle/timeline.edl"><div class="nle-tag">CMX 3600 EDL</div><div class="nle-title">nle/timeline.edl</div><div class="nle-sub">Frame-accurate shot cut template for Premiere Pro, Resolve &amp; Avid</div></a>
+      <a class="nle-card" href="nle/timeline.fcpxml"><div class="nle-tag">FCPXML v1.10</div><div class="nle-title">nle/timeline.fcpxml</div><div class="nle-sub">Final Cut Pro &amp; DaVinci Resolve sequence with shot &amp; beat markers</div></a>
+      <a class="nle-card" href="nle/remotion_style.ts"><div class="nle-tag">Remotion / HyperFrames</div><div class="nle-title">nle/remotion_style.ts</div><div class="nle-sub">Drop-in TypeScript colors, springs, bezier curves, pacing &amp; captions</div></a>
+      <a class="nle-card" href="nle/davinci_resolve_recipe.json"><div class="nle-tag">Colorist Sheet</div><div class="nle-title">davinci_resolve_recipe.json</div><div class="nle-sub">Lift/Gamma/Gain wheels, Kelvin, grain, vignette &amp; LUFS mastering specs</div></a>
+      <a class="nle-card" href="SKILL.md"><div class="nle-tag">Universal AI Skill</div><div class="nle-title">SKILL.md</div><div class="nle-sub">Ready for Antigravity, OpenAI Codex, Claude Code, OpenCode &amp; Cursor</div></a>
     </div>
-    <p style="color:var(--muted);font-size:13px;margin-top:10px;">
-      This vault includes an auto-generated Antigravity Skill (<code>SKILL.md</code>), layered manifest (<code>STYLE.md</code>),
-      33&times;33&times;33 3D LUT (<code>dna/grade.cube</code>), CSS &amp; ASS typography tokens, and Gemini Omni 1.2 Flash prompt templates.
-    </p>
-    {f'<div class="pillars">{"".join(pillars_html)}</div>' if pillars_html else ''}
   </section>
 
   <section>
-    <h2>2. Color Science, 3D LUT &amp; Optical Texture</h2>
+    <h2>2. Create Brand-New Videos &amp; Package for Sale</h2>
+    <div class="cmd-box">
+      <span id="cmd-direct">video-dna direct . --topic "Your brand-new video topic here" --duration 45 --aspect {_esc(meta.get('aspect_ratio', '9:16'))}</span>
+      <button class="copy-btn" onclick="copyText('cmd-direct', this)">Copy</button>
+    </div>
+    <div class="cmd-box" style="margin-top:10px;border-color:var(--accent-2);">
+      <span id="cmd-pack">video-dna proof-check . --simulate-proof --install-skill-on-pass --agent all &amp;&amp; video-dna export-pack .</span>
+      <button class="copy-btn" style="background:var(--accent-2);" onclick="copyText('cmd-pack', this)">Copy</button>
+    </div>
+    {f'<div class="pillars" style="margin-top:14px;">{"".join(pillars_html)}</div>' if pillars_html else ''}
+  </section>
+
+  <section>
+    <h2>3. Color Science, 3D LUT &amp; Optical Texture</h2>
     <div class="swatches">{''.join(swatches_html)}</div>
     <img class="full" src="refs/color_palette.png" alt="Color Palette and Tone Curve"/>
-    <h3 style="font-size:14px;margin:14px 0 6px;color:var(--muted);">One-Click FFmpeg Grade Chain (<code>prompts/ffmpeg_grade_chain.sh</code>)</h3>
-    <pre>ffmpeg -i input.mp4 -vf "{_esc(ffmpeg_filter)}" -c:a copy graded_output.mp4</pre>
+    <h3 style="font-size:14px;margin:14px 0 6px;color:var(--muted);">One-Click FFmpeg Grade &amp; Output Blanking Chain (<code>prompts/ffmpeg_grade_chain.sh</code>)</h3>
+    <pre id="cmd-ffmpeg">ffmpeg -i input.mp4 -vf "{_esc(ffmpeg_filter)}" -c:a copy graded_output.mp4</pre>
   </section>
 
   <section>
-    <h2>3. 3D Virtual Lighting Rig &amp; Audio Rhythm</h2>
+    <h2>4. 3D Virtual Lighting Rig &amp; Audio Rhythm</h2>
     <div class="grid-2">
       <div><img class="full" src="refs/lighting_rig.svg" alt="Lighting Rig Blueprint"/></div>
       <div><img class="full" src="refs/audio_profile.png" alt="Audio Waveform and Beat Grid"/></div>
@@ -207,15 +228,26 @@ def render_html_report(
   </section>
 
   <section>
-    <h2>4. Master Storyboard</h2>
+    <h2>5. Master Storyboard</h2>
     <img class="full" src="refs/master_storyboard.jpg" alt="Master Storyboard"/>
   </section>
 
   <section>
-    <h2>5. Shot-by-Shot Cinematography &amp; Style Templates ({len(shots)} shots)</h2>
+    <h2>6. Shot-by-Shot Cinematography &amp; Style Templates ({len(shots)} shots)</h2>
     <div class="shots-grid">{''.join(shots_html)}</div>
   </section>
 </div>
+<script>
+function copyText(id, btn) {{
+  const el = document.getElementById(id);
+  if (!el || !navigator.clipboard) return;
+  navigator.clipboard.writeText(el.textContent.trim()).then(() => {{
+    const prev = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => btn.textContent = prev, 1400);
+  }});
+}}
+</script>
 </body>
 </html>
 """

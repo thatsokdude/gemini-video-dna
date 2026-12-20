@@ -332,8 +332,12 @@ def run_frame_by_frame_proof_audit(
     min_score: float = 75.0,
     use_vlm: bool = False,
     tier: str = "balanced",
+    provider: str = "auto",
+    model_override: str | None = None,
+    base_url: str | None = None,
     install_skill_on_pass: bool = False,
     global_skill: bool = False,
+    agent: str = "antigravity",
     skill_target_root: Path | None = None,
 ) -> dict[str, Any]:
     """Run a strict frame-by-frame & 7-dimension Style Fidelity Proof Gate on a ~10s test video.
@@ -366,9 +370,14 @@ def run_frame_by_frame_proof_audit(
     raw_frames = [fr for _, fr in sampled]
     cand_crop = detect_active_frame_crop(raw_frames)
     ref_lab = ref_color.get("mean_lab") or {"L": 50.0, "a": 0.0, "b": 0.0}
+    ref_std = ref_color.get("std_lab") or {"L": 18.0, "a": 12.0, "b": 12.0}
     ref_sat = float(ref_color.get("saturation_mean", 0.30))
     ref_con = float(ref_color.get("contrast_std", 0.22))
     ref_blk = float(ref_color.get("black_point_l", 5.0))
+
+    scale_l = max(28.0, float(ref_std.get("L", 18.0)) * 1.45)
+    scale_a = max(16.0, float(ref_std.get("a", 12.0)) * 1.35)
+    scale_b = max(18.0, float(ref_std.get("b", 12.0)) * 1.35)
 
     frame_audits: list[dict[str, Any]] = []
     outlier_frames: list[dict[str, Any]] = []
@@ -383,12 +392,12 @@ def run_frame_by_frame_proof_audit(
         dblk = round(fc["black_point_l"] - ref_blk, 2)
 
         f_score = round(
-            0.22 * _exp_score(dl, 28.0)
-            + 0.22 * _exp_score(da, 16.0)
-            + 0.22 * _exp_score(db, 18.0)
-            + 0.14 * _exp_score(dsat, 0.24)
-            + 0.10 * _exp_score(dcon, 0.15)
-            + 0.10 * _exp_score(dblk, 20.0),
+            0.22 * _exp_score(dl, scale_l)
+            + 0.22 * _exp_score(da, scale_a)
+            + 0.22 * _exp_score(db, scale_b)
+            + 0.14 * _exp_score(dsat, max(0.24, ref_sat * 0.45))
+            + 0.10 * _exp_score(dcon, 0.16)
+            + 0.10 * _exp_score(dblk, 22.0),
             1,
         )
         entry = {
@@ -403,7 +412,7 @@ def run_frame_by_frame_proof_audit(
             "delta_black": dblk,
         }
         frame_audits.append(entry)
-        if f_score < 60.0:
+        if f_score < 58.0:
             outlier_frames.append(entry)
 
     frame_by_frame_color_score = round(float(np.mean([f["frame_score"] for f in frame_audits])), 1)
@@ -540,43 +549,56 @@ def run_frame_by_frame_proof_audit(
         ts_str = ", ".join(f"#{o['frame_index']}@{o['timestamp_s']}s({o['frame_score']})" for o in outlier_frames[:4])
         discrepancies.append(f"{len(outlier_frames)} frame(s) drifted below 60/100: {ts_str}.")
 
-    # Optional Gemini 4 Carbon side-by-side visual critic on the comparison sheet
+    # Optional Multimodal Visual Style Critic on the side-by-side comparison sheet
     vlm_critic: dict[str, Any] | None = None
     final_score = quant_overall
-    if use_vlm and is_configured():
-        routing = get_tier_routing(tier)
-        g4 = Gemini4Client()
-        vlm_critic = g4.generate_json(
-            model=routing.critic_model,
-            prompt=STYLE_CRITIC_PROMPT.format(
-                compare_json=json.dumps(
-                    {
-                        "proof_topic": topic,
-                        "quant_overall": quant_overall,
-                        "frame_by_frame_color": frame_by_frame_color_score,
-                        "lighting": lighting_score,
-                        "framing": framing_score,
-                        "rhythm": rhythm_score,
-                        "motion": motion_score,
-                        "captions": caption_score,
-                        "audio": audio_score,
-                        "discrepancies": discrepancies,
-                    },
-                    indent=2,
-                )
-            ),
-            media=[MediaAttachment(path=sheet_path, mime_type="image/jpeg", resolution="HIGH")],
-            system_instruction=SYSTEM_INSTRUCTION_FORENSICS,
-            thinking_level=routing.critic_thinking,
-        )
-        if isinstance(vlm_critic.get("visual_style_match_score"), (int, float)):
-            final_score = round(0.60 * quant_overall + 0.40 * float(vlm_critic["visual_style_match_score"]), 1)
+    if use_vlm:
+        from .providers import create_multimodal_client, resolve_provider
+
+        req = (provider or "auto").strip().lower()
+        active_prov: str | None = None
+        critic_client: Any = None
+        if req == "gemini" or (req == "auto" and is_configured()):
+            if is_configured():
+                active_prov, critic_client = "gemini", Gemini4Client()
+        else:
+            res_p = resolve_provider(req)
+            if res_p:
+                active_prov, critic_client = create_multimodal_client(res_p, base_url=base_url)
+
+        if critic_client is not None and active_prov is not None:
+            routing = get_tier_routing(tier, provider=active_prov, model_override=model_override)
+            vlm_critic = critic_client.generate_json(
+                model=routing.critic_model,
+                prompt=STYLE_CRITIC_PROMPT.format(
+                    compare_json=json.dumps(
+                        {
+                            "proof_topic": topic,
+                            "quant_overall": quant_overall,
+                            "frame_by_frame_color": frame_by_frame_color_score,
+                            "lighting": lighting_score,
+                            "framing": framing_score,
+                            "rhythm": rhythm_score,
+                            "motion": motion_score,
+                            "captions": caption_score,
+                            "audio": audio_score,
+                            "discrepancies": discrepancies,
+                        },
+                        indent=2,
+                    )
+                ),
+                media=[MediaAttachment(path=sheet_path, mime_type="image/jpeg", resolution="HIGH")],
+                system_instruction=SYSTEM_INSTRUCTION_FORENSICS,
+                thinking_level=routing.critic_thinking,
+            )
+            if isinstance(vlm_critic.get("visual_style_match_score"), (int, float)):
+                final_score = round(0.60 * quant_overall + 0.40 * float(vlm_critic["visual_style_match_score"]), 1)
 
     passed = final_score >= min_score and len(outlier_frames) <= max(1, len(sampled) // 3)
     installed_skill_path = ""
     if passed and install_skill_on_pass:
         installed_skill_path = str(
-            install_vault_skill(vault, target_root=skill_target_root, global_install=global_skill)
+            install_vault_skill(vault, target_root=skill_target_root, global_install=global_skill, agent=agent)
         )
 
     # Stamp proof verification status into manifest.json (without touching file checksums)

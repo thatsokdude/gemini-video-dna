@@ -12,14 +12,16 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .benchmark import run_benchmark_suite
 from .compare import compare_style_fidelity
 from .doctor import run_doctor, verify_vault
 from .gemini4_client import Gemini4Client
+from .nle_export import export_style_pack, import_style_pack
 from .personalize import StyleOverrides
 from .pipeline import analyze_video, direct_new_video, personalize_vault
 from .proof_gate import build_automated_proof_video, run_frame_by_frame_proof_audit
 from .repo_matcher import recommend_toolchain_repos, search_github_repos
-from .vault import install_vault_skill
+from .vault import SUPPORTED_AGENTS, install_core_skill, install_vault_skill
 
 
 def _print_json(data: Any) -> None:
@@ -106,6 +108,23 @@ def _add_personalization_flags(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--never-rule", action="append", default=[], help="Extra NEVER-DO constraint (repeatable)")
 
 
+def _add_provider_flags(parser: argparse.ArgumentParser) -> None:
+    pg = parser.add_argument_group("Multimodal AI Provider (Gemini 4, GPT-6.3 Astra, Claude 5.5, OpenAI-Compatible)")
+    pg.add_argument(
+        "--provider",
+        choices=["auto", "gemini", "openai", "anthropic", "openai-compatible"],
+        default="auto",
+        help="Multimodal AI provider (default: auto detects GEMINI_API_KEY -> OPENAI_API_KEY -> ANTHROPIC_API_KEY -> OPENAI_COMPAT_BASE_URL)",
+    )
+    pg.add_argument("--model", dest="model_override", help="Override model ID (e.g. gpt-6.3-astra, gemini-4-carbon, claude-opus-5-5, qwen/qwen3-vl)")
+    pg.add_argument("--base-url", dest="base_url", help="Custom API base URL (for OpenRouter, Ollama, vLLM, Azure, Bedrock, or custom proxy)")
+    pg.add_argument(
+        "--local-video-read",
+        action="store_true",
+        help="For GPT-6.3 Astra: keep raw video local and answer video_read tool calls from local FFmpeg/OpenCV instead of uploading via Files API",
+    )
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
     overrides = None if args.exact else _overrides_from_args(args)
     interactive = bool(args.interactive) and not bool(args.exact) and overrides is None
@@ -114,15 +133,23 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         output_dir=args.output,
         style_name=args.name,
         tier=args.tier,
+        provider=args.provider,
+        model_override=args.model_override,
+        base_url=args.base_url,
+        local_video_read=bool(args.local_video_read),
         use_agentic_video=not args.static_video,
         offline=args.offline,
         max_gemini_shots=args.max_shots,
-        install_skill=args.install_skill,
+        install_skill=False,
         global_skill=args.global_skill,
         overrides=overrides,
         interactive=interactive,
         search_github_repos=bool(getattr(args, "search_github", False)),
     )
+    if args.install_skill:
+        result["installed_skill_path"] = str(
+            install_vault_skill(result["vault_dir"], global_install=args.global_skill, agent=args.agent)
+        )
     if args.json:
         _print_json(result)
     else:
@@ -132,11 +159,12 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         print(f"     Codename:   {result['codename']} ({result['style_slug']})")
         print(f"     Style Mode: {mode_lbl}")
         print(f"     Shots:      {result['shot_count']}  |  Vault files: {result['file_count']}")
-        print(f"     Engine:     {result['gemini4_info']['mode']} (tier={result['gemini4_info']['tier']})")
+        print(f"     Engine:     {result['gemini4_info']['mode']} (provider={result['gemini4_info'].get('provider')}, tier={result['gemini4_info']['tier']})")
         if result["installed_skill_path"]:
             print(f"     Skill:      {result['installed_skill_path']}")
+        print(f"     NLE Pack:   {Path(result['vault_dir']) / 'nle'} (EDL, FCPXML, DaVinci, Remotion TS)")
         print(f"     Report:     {Path(result['vault_dir']) / 'report.html'}")
-        print(f"     Next step:  video-dna verify \"{result['vault_dir']}\"")
+        print(f"     Next step:  video-dna proof-check \"{result['vault_dir']}\" --simulate-proof --install-skill-on-pass")
     return 0
 
 
@@ -174,6 +202,9 @@ def _cmd_direct(args: argparse.Namespace) -> int:
         notes=args.notes or "",
         output_dir=args.output,
         tier=args.tier,
+        provider=args.provider,
+        model_override=args.model_override,
+        base_url=args.base_url,
         offline=args.offline,
     )
     if args.json:
@@ -254,7 +285,15 @@ def _cmd_generate(args: argparse.Namespace) -> int:
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    res = compare_style_fidelity(args.reference, args.candidate, use_vlm=args.vlm, tier=args.tier)
+    res = compare_style_fidelity(
+        args.reference,
+        args.candidate,
+        use_vlm=args.vlm,
+        tier=args.tier,
+        provider=args.provider,
+        model_override=args.model_override,
+        base_url=args.base_url,
+    )
     if args.json:
         _print_json(res)
     else:
@@ -287,9 +326,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         _print_json(res)
     else:
         status = "HEALTHY" if res["healthy"] else "ISSUES FOUND"
-        print(f"[{status}] gemini-video-dna v{__version__} Doctor")
-        print(f"  Gemini 4 Models: {', '.join(res['supported_gemini4_models'])}")
-        print(f"  Video Gen Model: {res['supported_video_gen_model']}")
+        print(f"[{status}] gemini-video-dna v{__version__} Doctor (Universal Multimodal Studio)")
+        print(f"  Gemini 4 Models:    {', '.join(res['supported_gemini4_models'])}")
+        print(f"  OpenAI Models:      {', '.join(res.get('supported_openai_models') or [])}")
+        print(f"  Anthropic Models:   {', '.join(res.get('supported_anthropic_models') or [])}")
+        print(f"  Video Gen Model:    {res['supported_video_gen_model']}")
         for c in res["checks"]:
             mark = "OK  " if c["ok"] else ("WARN" if not c["critical"] else "FAIL")
             print(f"  [{mark}] {c['name']:24s} — {c['detail']}")
@@ -297,24 +338,15 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _cmd_install_skill(args: argparse.Namespace) -> int:
+    agent = getattr(args, "agent", "antigravity")
     if args.vault:
-        dest = install_vault_skill(args.vault, global_install=args.global_skill)
-        print(f"[OK] Installed generated Style Vault skill to: {dest}")
+        dest = install_vault_skill(args.vault, global_install=args.global_skill, agent=agent)
+        print(f"[OK] Installed generated Style Vault skill ({agent}) -> {dest}")
         return 0
 
-    # Install core gemini-video-dna Antigravity skill
-    repo_root = Path(__file__).resolve().parent.parent
-    src_dir = repo_root / "skills" / "gemini-video-dna"
-    if not (src_dir / "SKILL.md").is_file():
-        print(f"[ERROR] Core skill directory not found at {src_dir}", file=sys.stderr)
-        return 1
-    base = (Path.home() / ".gemini" / "config" / "skills") if args.global_skill else (Path.cwd() / ".agents" / "skills")
-    dest_dir = base / "gemini-video-dna"
-    dest_dir.parent.mkdir(parents=True, exist_ok=True)
-    if dest_dir.exists():
-        shutil.rmtree(dest_dir)
-    shutil.copytree(src_dir, dest_dir)
-    print(f"[OK] Installed core gemini-video-dna skill to: {dest_dir / 'SKILL.md'}")
+    installed = install_core_skill(agent=agent, global_install=args.global_skill)
+    for p in installed:
+        print(f"[OK] Installed core gemini-video-dna skill ({agent}) -> {p}")
     return 0
 
 
@@ -416,8 +448,12 @@ def _cmd_proof_check(args: argparse.Namespace) -> int:
         min_score=args.min_score,
         use_vlm=bool(args.vlm),
         tier=args.tier,
+        provider=args.provider,
+        model_override=args.model_override,
+        base_url=args.base_url,
         install_skill_on_pass=bool(args.install_skill_on_pass),
         global_skill=bool(args.global_skill),
+        agent=args.agent,
     )
     if args.json:
         _print_json(audit)
@@ -434,30 +470,94 @@ def _cmd_proof_check(args: argparse.Namespace) -> int:
             for d in audit["discrepancies"]:
                 print(f"    * {d}")
         if audit["skill_installed"]:
-            print(f"  [OK] Proof passed — Skill unlocked & installed: {audit['installed_skill_path']}")
+            print(f"  [OK] Proof passed — Skill unlocked & installed ({args.agent}): {audit['installed_skill_path']}")
     return 0 if audit["passed"] else 1
 
 
+def _cmd_export_pack(args: argparse.Namespace) -> int:
+    res = export_style_pack(
+        args.vault,
+        out_zip=args.output,
+        creator_name=args.creator or "",
+        license_label=args.license or "Commercial Creator License",
+    )
+    if args.json:
+        _print_json(res)
+    else:
+        kb = round(res["bytes"] / 1024.0, 1)
+        print(f"[OK] Exported Sellable Style Pack: {res['pack_path']} ({kb} KB, {res['files_packed']} files)")
+        print(f"     Style Slug:     {res['style_slug']}")
+        print(f"     Proof Verified: {res['proof_verified']} (score={res['proof_score']})")
+    return 0
+
+
+def _cmd_import_pack(args: argparse.Namespace) -> int:
+    res = import_style_pack(args.pack, dest_dir=args.output)
+    installed_path = ""
+    if args.install_skill:
+        installed_path = str(install_vault_skill(res["vault_dir"], global_install=args.global_skill, agent=args.agent))
+        res["installed_skill_path"] = installed_path
+    if args.json:
+        _print_json(res)
+    else:
+        print(f"[OK] Imported & Verified Style Pack ({res['checks_passed']}/10 checks): {res['vault_dir']}")
+        if installed_path:
+            print(f"     Skill Installed ({args.agent}): {installed_path}")
+    return 0
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    res = run_benchmark_suite(output_dir=args.output, archetypes=args.archetype or None)
+    if args.json:
+        _print_json(res)
+    else:
+        status = "ALL PASS" if res["all_passed"] else "NEEDS TUNING"
+        print(
+            f"[{status}] gemini-video-dna v{res['engine_version']} 6-Archetype Benchmark  |  "
+            f"Overall: {res['overall_benchmark_score']}/100  |  "
+            f"GT Checks: {res['ground_truth_pass_rate']}  |  "
+            f"Proof Mean: {res['mean_proof_gate_score']}/100  |  "
+            f"LUT ΔE Reduction: {res['mean_lut_error_reduction_pct']:+.1f}%  |  "
+            f"Wrong-Style Margin: +{res['mean_discrimination_margin']} pts"
+        )
+        print(f"  {'Archetype':28s} {'Score':>6s} {'GT':>6s} {'Proof':>6s} {'Wrong':>6s} {'Margin':>7s} {'ΔE Pre->Post':>14s} {'LUT Red':>8s}")
+        for r in res["results"]:
+            gt_s = f"{r['gt_checks_passed']}/{r['gt_checks_total']}"
+            de_s = f"{r['lut_delta_e_before']:.1f}->{r['lut_delta_e_after']:.1f}"
+            print(
+                f"  {r['archetype']:28s} {r['overall_case_score']:6.1f} {gt_s:>6s} "
+                f"{r['proof_gate_score']:6.1f} {r['wrong_style_score']:6.1f} {r['discrimination_margin']:+7.1f} "
+                f"{de_s:>14s} {r['lut_error_reduction_pct']:+7.1f}%"
+            )
+            failed = [k for k, v in r["gt_checks"].items() if not v]
+            if failed:
+                print(f"    [!] Failed checks: {', '.join(failed)}")
+    return 0 if res["all_passed"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
+    agent_choices = list(SUPPORTED_AGENTS) + ["all"]
     p = argparse.ArgumentParser(
         prog="video-dna",
-        description="Gemini 4-native Video Reverse-Engineering & Director Style-Cloning Engine",
+        description="Universal Multimodal Video Reverse-Engineering & Director Style-Cloning Studio (Gemini 4, GPT-6.3 Astra, Claude 5.5, OpenAI-Compatible)",
     )
     p.add_argument("--version", action="version", version=f"gemini-video-dna {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
-    pa = sub.add_parser("analyze", help="Reverse-engineer a video into a complete Style Vault + Antigravity Skill")
+    pa = sub.add_parser("analyze", help="Reverse-engineer a video into a complete Style Vault + Pro NLE Pack + AI Agent Skill")
     pa.add_argument("video", help="Path to reference video file (.mp4, .mov, .mkv)")
     pa.add_argument("-o", "--output", help="Output Style Vault directory (default: ./styles/<slug>)")
     pa.add_argument("--name", help="Custom style slug / codename")
-    pa.add_argument("--tier", choices=["ultra", "balanced", "fast", "free"], default="balanced", help="Gemini 4 tier routing")
+    pa.add_argument("--tier", choices=["ultra", "balanced", "fast", "free"], default="balanced", help="Reasoning & resolution tier routing")
     pa.add_argument("--static-video", action="store_true", help="Disable Agentic Video Understanding and use static FPS sampling")
-    pa.add_argument("--offline", action="store_true", help="Run local pixel/lighting/motion/audio forensics without Gemini API calls")
-    pa.add_argument("--max-shots", type=int, default=12, help="Max shots to send for Gemini 4 per-shot deep dive")
+    pa.add_argument("--offline", action="store_true", help="Run local pixel/lighting/motion/audio forensics without API calls")
+    pa.add_argument("--max-shots", type=int, default=12, help="Max shots to send for multimodal per-shot deep dive")
     pa.add_argument("--search-github", action="store_true", help="Live-search GitHub for top open-source 2D/3D/camera/blur/sourcing repos matching this video")
-    pa.add_argument("--install-skill", action="store_true", help="Auto-install generated Style Vault SKILL.md into Antigravity")
-    pa.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills")
+    pa.add_argument("--install-skill", action="store_true", help="Auto-install generated Style Vault SKILL.md into selected AI agent(s)")
+    pa.add_argument("--agent", choices=agent_choices, default="antigravity", help="Target AI coding agent for skill installation (default: antigravity)")
+    pa.add_argument("--global-skill", action="store_true", help="Install skill globally into the agent's home config directory")
     pa.add_argument("--json", action="store_true", help="Print structured JSON output")
+    _add_provider_flags(pa)
     _add_personalization_flags(pa)
     pa.set_defaults(func=_cmd_analyze)
 
@@ -476,18 +576,20 @@ def build_parser() -> argparse.ArgumentParser:
     ppr.add_argument("--topic", default="Coffee Roasting Craft", help="Different topic used for the 10s proof test")
     ppr.add_argument("--duration", type=float, default=10.0, help="Proof video duration in seconds (default: 10s)")
     ppr.add_argument("--min-score", type=float, default=75.0, help="Minimum 0-100 fidelity score required to pass & unlock Skill")
-    ppr.add_argument("--vlm", action="store_true", help="Also run Gemini 4 Carbon side-by-side frame critic")
+    ppr.add_argument("--vlm", action="store_true", help="Also run multimodal visual critic (Gemini 4 / GPT-6.3 Astra / Claude 5.5)")
     ppr.add_argument("--tier", choices=["ultra", "balanced", "fast", "free"], default="balanced")
-    ppr.add_argument("--install-skill-on-pass", action="store_true", help="Install SKILL.md into Antigravity ONLY if Proof Gate passes")
-    ppr.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills on pass")
+    ppr.add_argument("--install-skill-on-pass", action="store_true", help="Install SKILL.md into selected AI agent(s) ONLY if Proof Gate passes")
+    ppr.add_argument("--agent", choices=agent_choices, default="antigravity", help="Target AI coding agent for skill installation on pass")
+    ppr.add_argument("--global-skill", action="store_true", help="Install skill globally on pass")
     ppr.add_argument("--json", action="store_true")
+    _add_provider_flags(ppr)
     ppr.set_defaults(func=_cmd_proof_check)
 
     pp = sub.add_parser("personalize", help="Layer personal color/characteristic tweaks onto an existing Style Vault (or reset to exact)")
     pp.add_argument("vault", help="Path to existing Style Vault directory")
     pp.add_argument("--reset-to-exact", action="store_true", help="Restore 100%% exact unmodified reverse-engineered style from base snapshot")
-    pp.add_argument("--reinstall-skill", action="store_true", help="Re-install updated SKILL.md into Antigravity")
-    pp.add_argument("--global-skill", action="store_true", help="Install skill globally into ~/.gemini/config/skills")
+    pp.add_argument("--reinstall-skill", action="store_true", help="Re-install updated SKILL.md")
+    pp.add_argument("--global-skill", action="store_true", help="Install skill globally")
     pp.add_argument("--json", action="store_true")
     _add_personalization_flags(pp)
     pp.set_defaults(func=_cmd_personalize)
@@ -502,6 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--tier", choices=["ultra", "balanced", "fast", "free"], default="balanced")
     pd.add_argument("--offline", action="store_true", help="Generate deterministic blueprint without API call")
     pd.add_argument("--json", action="store_true")
+    _add_provider_flags(pd)
     pd.set_defaults(func=_cmd_direct)
 
     pg = sub.add_parser("generate", help="Generate video batches via Gemini Omni 1.2 Flash (dry-run by default)")
@@ -514,24 +617,49 @@ def build_parser() -> argparse.ArgumentParser:
     pc = sub.add_parser("compare", help="Score style fidelity (0-100) between a Style Vault/reference and a new video")
     pc.add_argument("reference", help="Path to Style Vault directory or original reference video")
     pc.add_argument("candidate", help="Path to newly created video")
-    pc.add_argument("--vlm", action="store_true", help="Also run Gemini 4 Carbon Visual Critic")
+    pc.add_argument("--vlm", action="store_true", help="Also run multimodal visual critic (Gemini 4 / GPT-6.3 Astra / Claude 5.5)")
     pc.add_argument("--tier", choices=["ultra", "balanced", "fast", "free"], default="balanced")
     pc.add_argument("--json", action="store_true")
+    _add_provider_flags(pc)
     pc.set_defaults(func=_cmd_compare)
+
+    pex = sub.add_parser("export-pack", help="Package a verified Style Vault into a portable, sellable .stylevault.zip Creator Bundle")
+    pex.add_argument("vault", help="Path to verified Style Vault directory")
+    pex.add_argument("-o", "--output", help="Output .stylevault.zip archive path")
+    pex.add_argument("--creator", help="Creator or studio name stamped in pack_info.json")
+    pex.add_argument("--license", help="License label (default: Commercial Creator License)")
+    pex.add_argument("--json", action="store_true")
+    pex.set_defaults(func=_cmd_export_pack)
+
+    pim = sub.add_parser("import-pack", help="Safely unpack & verify a .stylevault.zip Creator Bundle (with optional AI agent Skill install)")
+    pim.add_argument("pack", help="Path to .stylevault.zip archive")
+    pim.add_argument("-o", "--output", required=True, help="Destination Style Vault directory")
+    pim.add_argument("--install-skill", action="store_true", help="Auto-install imported Style Vault SKILL.md into selected AI agent(s)")
+    pim.add_argument("--agent", choices=agent_choices, default="all", help="Target AI agent(s) (default: all)")
+    pim.add_argument("--global-skill", action="store_true", help="Install skill globally")
+    pim.add_argument("--json", action="store_true")
+    pim.set_defaults(func=_cmd_import_pack)
+
+    pbm = sub.add_parser("benchmark", help="Run the 6-archetype ground-truth quantitative reverse-engineering benchmark suite")
+    pbm.add_argument("-o", "--output", help="Optional output directory to persist benchmark vaults & benchmark_results.json")
+    pbm.add_argument("--archetype", action="append", help="Optional specific archetype(s) to run (repeatable)")
+    pbm.add_argument("--json", action="store_true")
+    pbm.set_defaults(func=_cmd_benchmark)
 
     pv = sub.add_parser("verify", help="Run 10-point forensic integrity checkup on a Style Vault")
     pv.add_argument("vault", help="Path to Style Vault directory")
     pv.add_argument("--json", action="store_true")
     pv.set_defaults(func=_cmd_verify)
 
-    pdoc = sub.add_parser("doctor", help="Check environment, FFmpeg, google-genai Gemini 4 SDK, and credentials")
-    pdoc.add_argument("--live", action="store_true", help="Ping gemini-4-hydrogen live to confirm API access")
+    pdoc = sub.add_parser("doctor", help="Check environment, FFmpeg, Gemini 4, GPT-6.3 Astra, Claude 5.5, OpenAI-compat & agent skills")
+    pdoc.add_argument("--live", action="store_true", help="Live-ping configured multimodal provider(s) to confirm API access")
     pdoc.add_argument("--json", action="store_true")
     pdoc.set_defaults(func=_cmd_doctor)
 
-    pi = sub.add_parser("install-skill", help="Install the core skill or a Style Vault's generated skill into Antigravity")
+    pi = sub.add_parser("install-skill", help="Install core skill or a Style Vault skill into Antigravity, Codex, Claude Code, OpenCode, Cursor, or all")
     pi.add_argument("--vault", help="Optional Style Vault path (omit to install core gemini-video-dna skill)")
-    pi.add_argument("--global", dest="global_skill", action="store_true", help="Install to ~/.gemini/config/skills")
+    pi.add_argument("--agent", choices=agent_choices, default="antigravity", help="Target AI coding agent: antigravity, codex, claude, opencode, cursor, or all")
+    pi.add_argument("--global", dest="global_skill", action="store_true", help="Install globally into the agent's home config directory")
     pi.set_defaults(func=_cmd_install_skill)
 
     pl = sub.add_parser("list-styles", help="List available Style Vaults")

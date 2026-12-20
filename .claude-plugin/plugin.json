@@ -1,7 +1,7 @@
 {
   "name": "gemini-video-dna",
-  "version": "1.0.0",
-  "description": "Gemini 4-native Video Reverse-Engineering & Director Style-Cloning Engine: extract pixel-level 3D LUTs, 3D lighting rigs, camera physics, audio DNA, and auto-generate reusable Style Vaults + Antigravity Skills.",
+  "version": "2.0.0",
+  "description": "Universal Multimodal Video Reverse-Engineering & Director Style-Cloning Studio (Gemini 4, OpenAI GPT-6.3 Astra, Anthropic Claude 5.5, OpenAI-Compatible): extract 3-zone split-tone 3D LUTs, 3D lighting rigs, camera physics, Pro NLE packs (EDL/FCPXML/DaVinci/Remotion), and reusable AI Agent Skills.",
   "author": {
     "name": "thatsokdude"
   },
@@ -10,12 +10,16 @@
   "license": "MIT",
   "keywords": [
     "gemini-4",
+    "gpt-6.3-astra",
+    "claude-5.5",
     "video-reverse-engineering",
     "style-cloning",
     "lut",
     "cinematography",
     "antigravity",
-    "gemini-omni"
+    "codex",
+    "claude-code",
+    "opencode"
   ],
   "skills": "./skills/"
 }
